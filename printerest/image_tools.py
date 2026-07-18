@@ -11,6 +11,8 @@ from .upscaler import upscale_with_realesrgan
 
 
 INPUT_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tiff"}
+Image.MAX_IMAGE_PIXELS = 350_000_000
+MAX_WORKING_SOURCE_PIXELS = 8_500_000
 
 
 @dataclass(frozen=True)
@@ -28,8 +30,13 @@ def convert_image(input_path: Path, config: AppConfig, output_dir: Path) -> list
     results: list[ConversionResult] = []
 
     with Image.open(input_path) as original:
-        image = ImageOps.exif_transpose(original).convert("RGB")
-        working_path = prepare_working_image(input_path, image.size, config, output_dir)
+        image = normalize_source_image(
+            ImageOps.exif_transpose(original).convert("RGB"),
+            input_path,
+            output_dir,
+        )
+        prepared_path = normalized_source_path(input_path, image, output_dir)
+        working_path = prepare_working_image(prepared_path, image.size, config, output_dir)
         with Image.open(working_path) as working_original:
             working_image = ImageOps.exif_transpose(working_original).convert("RGB")
 
@@ -79,6 +86,26 @@ def fit_to_profile(image: Image.Image, profile: MonitorProfile, config: AppConfi
         ImageOps.fit(image, target, Image.Resampling.LANCZOS, centering=(0.5, 0.5)),
         config,
     )
+
+
+def normalize_source_image(image: Image.Image, source_path: Path, output_dir: Path) -> Image.Image:
+    if image.width * image.height <= MAX_WORKING_SOURCE_PIXELS:
+        return image
+
+    normalized = image.copy()
+    normalized.thumbnail(_max_size_for_pixels(normalized.size, MAX_WORKING_SOURCE_PIXELS), Image.Resampling.LANCZOS)
+    normalized_dir = output_dir / "normalized"
+    normalized_dir.mkdir(parents=True, exist_ok=True)
+    destination = normalized_dir / f"{source_path.stem}-source-normalized.jpg"
+    normalized.save(destination, format="JPEG", quality=96, optimize=True, progressive=True)
+    return normalized
+
+
+def normalized_source_path(source_path: Path, image: Image.Image, output_dir: Path) -> Path:
+    if image.width * image.height > MAX_WORKING_SOURCE_PIXELS:
+        return output_dir / "normalized" / f"{source_path.stem}-source-normalized.jpg"
+    normalized_path = output_dir / "normalized" / f"{source_path.stem}-source-normalized.jpg"
+    return normalized_path if normalized_path.exists() else source_path
 
 
 def enhance_image(image: Image.Image, config: AppConfig) -> Image.Image:
@@ -135,3 +162,9 @@ def _output_name(input_path: Path, profile: MonitorProfile, output_format: str) 
 
 def _safe_cache_part(value: str) -> str:
     return "".join(char if char.isalnum() or char in "._-" else "-" for char in value)
+
+
+def _max_size_for_pixels(size: tuple[int, int], max_pixels: int) -> tuple[int, int]:
+    width, height = size
+    scale = (max_pixels / (width * height)) ** 0.5
+    return max(1, int(width * scale)), max(1, int(height * scale))

@@ -20,7 +20,13 @@ from .downloader import (
     open_pinterest_session,
     pinterest_browser_info,
 )
-from .image_tools import fit_to_profile, prepare_working_image, save_image
+from .image_tools import (
+    fit_to_profile,
+    normalize_source_image,
+    normalized_source_path,
+    prepare_working_image,
+    save_image,
+)
 from .monitors import DisplayMonitor, detect_monitors, virtual_bounds
 from .wallpaper import apply_wallpaper
 
@@ -162,8 +168,13 @@ def render_wallpaper(request: RenderRequest) -> dict[str, object]:
     config = load_config(CONFIG_PATH)
 
     with Image.open(source_path) as original:
-        original_image = ImageOps.exif_transpose(original).convert("RGB")
-        prepared_path = prepare_source_image(source_path, original_image, rotation)
+        original_image = normalize_source_image(
+            ImageOps.exif_transpose(original).convert("RGB"),
+            source_path,
+            OUTPUT_DIR,
+        )
+        source_for_work = normalized_source_path(source_path, original_image, OUTPUT_DIR)
+        prepared_path = prepare_source_image(source_for_work, original_image, rotation)
         with Image.open(prepared_path) as prepared_original:
             prepared_image = ImageOps.exif_transpose(prepared_original).convert("RGB")
 
@@ -371,8 +382,13 @@ def export_sources_all_monitor_modes(
 
     for source_path in sources:
         with Image.open(source_path) as original:
-            original_image = ImageOps.exif_transpose(original).convert("RGB")
-            prepared_path = prepare_source_image(source_path, original_image, rotation)
+            original_image = normalize_source_image(
+                ImageOps.exif_transpose(original).convert("RGB"),
+                source_path,
+                OUTPUT_DIR,
+            )
+            source_for_work = normalized_source_path(source_path, original_image, OUTPUT_DIR)
+            prepared_path = prepare_source_image(source_for_work, original_image, rotation)
             with Image.open(prepared_path) as prepared_original:
                 prepared_image = ImageOps.exif_transpose(prepared_original).convert("RGB")
 
