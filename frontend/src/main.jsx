@@ -33,6 +33,7 @@ function App() {
   const [batchSources, setBatchSources] = useState([]);
   const [batchResult, setBatchResult] = useState(null);
   const [boardResult, setBoardResult] = useState(null);
+  const [boardPreview, setBoardPreview] = useState(null);
   const [rotation, setRotation] = useState(0);
   const [url, setUrl] = useState("");
   const [rendered, setRendered] = useState(null);
@@ -225,6 +226,21 @@ function App() {
     });
   }
 
+  async function previewPinterestBoard() {
+    if (!url.trim()) return;
+    await run("Verificando board do Pinterest", async () => {
+      const response = await apiFetch("/api/pinterest-board-preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          url: url.trim(),
+          limit: 150,
+        }),
+      });
+      setBoardPreview(await response.json());
+    });
+  }
+
   async function run(label, action) {
     setBusy(label);
     setError("");
@@ -304,6 +320,10 @@ function App() {
               <Download size={18} />
             </button>
           </div>
+          <button className="file-button secondary-file-button" onClick={previewPinterestBoard}>
+            <Sparkles size={18} />
+            <span>Verificar board</span>
+          </button>
           <button className="file-button secondary-file-button" onClick={exportPinterestBoard}>
             <FolderDown size={18} />
             <span>Board Pinterest</span>
@@ -375,6 +395,15 @@ function App() {
                 <span> imagem(ns) exportadas do Pinterest</span>
               </div>
               <p>{boardResult.folder}</p>
+            </div>
+          )}
+          {boardPreview && (
+            <div className="batch-box">
+              <div>
+                <strong>{boardPreview.count}</strong>
+                <span> pin(s) capturados nesta pagina</span>
+              </div>
+              <p>Se esse numero estiver baixo, o Pinterest nao liberou a pasta inteira sem login.</p>
             </div>
           )}
         </section>

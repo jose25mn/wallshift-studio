@@ -93,7 +93,7 @@ def extract_pinterest_board_with_browser(url: str, limit: int = 100) -> list[str
     if edge_path is None:
         raise ValueError("Microsoft Edge was not found for Pinterest board rendering.")
 
-    urls: list[str] = []
+    pins: dict[str, str] = {}
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
             executable_path=str(edge_path),
@@ -103,18 +103,30 @@ def extract_pinterest_board_with_browser(url: str, limit: int = 100) -> list[str
         page = browser.new_page(user_agent=USER_AGENT, viewport={"width": 1440, "height": 1600})
         page.goto(url, wait_until="domcontentloaded", timeout=60_000)
         page.wait_for_timeout(4000)
-        for _ in range(12):
-            urls.extend(page.eval_on_selector_all(
-                "img",
-                "(imgs) => imgs.map((img) => img.currentSrc || img.src).filter(Boolean)",
-            ))
-            if len(set(urls)) >= limit:
+        for _ in range(30):
+            for item in page.eval_on_selector_all("a[href*='/pin/']", _PIN_COLLECTOR_JS):
+                pin_id = str(item.get("pinId") or "")
+                image_url = str(item.get("imageUrl") or "")
+                if pin_id and image_url and pin_id not in pins:
+                    pins[pin_id] = image_url
+            if len(pins) >= limit:
                 break
             page.mouse.wheel(0, 1800)
-            page.wait_for_timeout(1200)
+            page.wait_for_timeout(1000)
         browser.close()
 
-    return _normalize_pinimg_urls(urls)[:limit]
+    return _normalize_pinimg_urls(list(pins.values()))[:limit]
+
+
+_PIN_COLLECTOR_JS = """
+(anchors) => anchors.map((anchor) => {
+  const href = anchor.getAttribute('href') || '';
+  const match = href.match(/\\/pin\\/(\\d+)/);
+  const img = anchor.querySelector('img');
+  const imageUrl = img ? (img.currentSrc || img.src) : '';
+  return { pinId: match ? match[1] : '', imageUrl };
+}).filter((item) => item.pinId && item.imageUrl && item.imageUrl.includes('i.pinimg.com'))
+"""
 
 
 def resolve_image_url(url: str) -> str:
@@ -164,7 +176,7 @@ def extract_pinterest_image_urls(html: str) -> list[str]:
 
 
 def _normalize_pinimg_urls(urls: list[str]) -> list[str]:
-    unique: list[str] = []
+    by_signature: dict[str, str] = {}
     for url in urls:
         cleaned = unquote(url).replace("\\u002F", "/").split("?")[0]
         if "i.pinimg.com" not in cleaned:
@@ -174,9 +186,18 @@ def _normalize_pinimg_urls(urls: list[str]) -> list[str]:
         if Path(urlparse(cleaned).path).suffix.lower() not in IMAGE_EXTENSIONS:
             continue
         for candidate in image_candidates(cleaned):
-            if candidate not in unique:
-                unique.append(candidate)
-    return unique
+            signature = _pinimg_signature(candidate)
+            current = by_signature.get(signature)
+            if current is None or "/originals/" in candidate:
+                by_signature[signature] = candidate
+    return list(by_signature.values())
+
+
+def _pinimg_signature(url: str) -> str:
+    parts = urlparse(url).path.strip("/").split("/")
+    if len(parts) >= 4 and parts[0] in {"originals", "236x", "474x", "564x", "736x"}:
+        return "/".join(parts[1:])
+    return url
 
 
 def _find_edge() -> Path | None:

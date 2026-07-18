@@ -66,6 +66,11 @@ class PinterestBoardRequest(BaseModel):
     folder_name: str | None = None
 
 
+class PinterestBoardPreviewRequest(BaseModel):
+    url: str
+    limit: int = 150
+
+
 app = FastAPI(title="WallShift Studio Local API")
 app.add_middleware(
     CORSMiddleware,
@@ -289,6 +294,14 @@ def pinterest_board_export(request: PinterestBoardRequest) -> dict[str, object]:
         folder_name=board_name,
     )
     return {"downloaded": len(sources), **export}
+
+
+@app.post("/api/pinterest-board-preview")
+def pinterest_board_preview(request: PinterestBoardPreviewRequest) -> dict[str, object]:
+    from .downloader import extract_pinterest_board_with_browser
+
+    urls = extract_pinterest_board_with_browser(request.url, limit=request.limit)
+    return {"count": len(urls), "urls": urls[:10]}
 
 
 def export_sources_all_monitor_modes(
