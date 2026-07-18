@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from PIL import Image, ImageOps
 
 from .config import AppConfig, MonitorProfile, load_config
-from .downloader import download_pinterest_board, download_wallpaper
+from .downloader import download_pinterest_board, download_wallpaper, open_pinterest_session
 from .image_tools import fit_to_profile, prepare_working_image, save_image
 from .monitors import DisplayMonitor, detect_monitors, virtual_bounds
 from .wallpaper import apply_wallpaper
@@ -62,13 +62,17 @@ class BatchRenderRequest(BaseModel):
 class PinterestBoardRequest(BaseModel):
     url: str
     rotation: int = 0
-    limit: int = 100
+    limit: int = 500
     folder_name: str | None = None
+    use_session: bool = True
+    max_scrolls: int = 160
 
 
 class PinterestBoardPreviewRequest(BaseModel):
     url: str
-    limit: int = 150
+    limit: int = 500
+    use_session: bool = True
+    max_scrolls: int = 160
 
 
 app = FastAPI(title="WallShift Studio Local API")
@@ -93,7 +97,7 @@ def status() -> dict[str, object]:
     config = load_config(CONFIG_PATH)
     return {
         "app": "WallShift Studio",
-        "api_version": "2026.07.18-board-export",
+        "api_version": "2026.07.18-pinterest-session",
         "upscaler": config.upscaler,
         "upscaler_model": config.upscaler_model,
         "upscaler_exe": config.upscaler_exe,
@@ -286,7 +290,13 @@ def pinterest_board_export(request: PinterestBoardRequest) -> dict[str, object]:
 
     board_name = request.folder_name or _safe_stem(Path(request.url.rstrip("/")).name or "pinterest-board")
     board_download_dir = DOWNLOAD_DIR / "boards" / board_name
-    sources = download_pinterest_board(request.url, board_download_dir, limit=request.limit)
+    sources = download_pinterest_board(
+        request.url,
+        board_download_dir,
+        limit=request.limit,
+        use_session=request.use_session,
+        max_scrolls=request.max_scrolls,
+    )
     export = export_sources_all_monitor_modes(
         sources=sources,
         monitors=monitors,
@@ -296,11 +306,22 @@ def pinterest_board_export(request: PinterestBoardRequest) -> dict[str, object]:
     return {"downloaded": len(sources), **export}
 
 
+@app.post("/api/pinterest-login")
+def pinterest_login(request: UrlRequest) -> dict[str, object]:
+    session = open_pinterest_session(request.url)
+    return {"opened": True, **session}
+
+
 @app.post("/api/pinterest-board-preview")
 def pinterest_board_preview(request: PinterestBoardPreviewRequest) -> dict[str, object]:
     from .downloader import extract_pinterest_board_with_browser
 
-    urls = extract_pinterest_board_with_browser(request.url, limit=request.limit)
+    urls = extract_pinterest_board_with_browser(
+        request.url,
+        limit=request.limit,
+        use_session=request.use_session,
+        max_scrolls=request.max_scrolls,
+    )
     return {"count": len(urls), "urls": urls[:10]}
 
 

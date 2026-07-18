@@ -3,6 +3,7 @@ from __future__ import annotations
 import mimetypes
 import shutil
 import re
+import subprocess
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote, urljoin, urlparse
@@ -16,6 +17,7 @@ USER_AGENT = (
     "AppleWebKit/537.36 (KHTML, like Gecko) "
     "Chrome/126.0 Safari/537.36"
 )
+PINTEREST_PROFILE_DIR = Path(".browser") / "pinterest-edge-profile"
 
 
 class PreviewImageParser(HTMLParser):
@@ -56,19 +58,31 @@ def download_wallpaper(url: str, output_dir: Path) -> Path:
     return destination
 
 
-def download_pinterest_board(url: str, output_dir: Path, limit: int = 100) -> list[Path]:
+def download_pinterest_board(
+    url: str,
+    output_dir: Path,
+    limit: int = 500,
+    use_session: bool = True,
+    max_scrolls: int = 160,
+) -> list[Path]:
     validate_url(url)
     output_dir.mkdir(parents=True, exist_ok=True)
     response = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=30)
     response.raise_for_status()
 
     image_urls = extract_pinterest_image_urls(response.text)
-    if len(image_urls) <= 1:
-        image_urls = extract_pinterest_board_with_browser(url, limit=limit)
+    if len(image_urls) < limit:
+        browser_urls = extract_pinterest_board_with_browser(
+            url,
+            limit=limit,
+            use_session=use_session,
+            max_scrolls=max_scrolls,
+        )
+        image_urls = _normalize_pinimg_urls([*image_urls, *browser_urls])
     if not image_urls:
         raise ValueError(
             "Could not find public images in this Pinterest board. "
-            "Open/public boards usually work, but Pinterest may hide some images behind JavaScript/login."
+            "Open/public boards usually work, but Pinterest may hide images behind JavaScript/login."
         )
 
     downloaded: list[Path] = []
@@ -83,7 +97,12 @@ def download_pinterest_board(url: str, output_dir: Path, limit: int = 100) -> li
     return downloaded
 
 
-def extract_pinterest_board_with_browser(url: str, limit: int = 100) -> list[str]:
+def extract_pinterest_board_with_browser(
+    url: str,
+    limit: int = 500,
+    use_session: bool = True,
+    max_scrolls: int = 160,
+) -> list[str]:
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as exc:
@@ -93,29 +112,74 @@ def extract_pinterest_board_with_browser(url: str, limit: int = 100) -> list[str
     if edge_path is None:
         raise ValueError("Microsoft Edge was not found for Pinterest board rendering.")
 
+    validate_url(url)
     pins: dict[str, str] = {}
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(
-            executable_path=str(edge_path),
-            headless=True,
-            args=["--disable-gpu", "--no-sandbox"],
-        )
-        page = browser.new_page(user_agent=USER_AGENT, viewport={"width": 1440, "height": 1600})
-        page.goto(url, wait_until="domcontentloaded", timeout=60_000)
-        page.wait_for_timeout(4000)
-        for _ in range(30):
-            for item in page.eval_on_selector_all("a[href*='/pin/']", _PIN_COLLECTOR_JS):
-                pin_id = str(item.get("pinId") or "")
-                image_url = str(item.get("imageUrl") or "")
-                if pin_id and image_url and pin_id not in pins:
-                    pins[pin_id] = image_url
-            if len(pins) >= limit:
-                break
-            page.mouse.wheel(0, 1800)
-            page.wait_for_timeout(1000)
-        browser.close()
+        if use_session:
+            PINTEREST_PROFILE_DIR.mkdir(parents=True, exist_ok=True)
+            context = playwright.chromium.launch_persistent_context(
+                user_data_dir=str(PINTEREST_PROFILE_DIR),
+                executable_path=str(edge_path),
+                headless=True,
+                args=["--disable-gpu"],
+                user_agent=USER_AGENT,
+                viewport={"width": 1440, "height": 1800},
+            )
+            page = context.pages[0] if context.pages else context.new_page()
+            close_browser = context.close
+        else:
+            browser = playwright.chromium.launch(
+                executable_path=str(edge_path),
+                headless=True,
+                args=["--disable-gpu", "--no-sandbox"],
+            )
+            page = browser.new_page(user_agent=USER_AGENT, viewport={"width": 1440, "height": 1800})
+            close_browser = browser.close
+
+        try:
+            page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+            page.wait_for_timeout(5000)
+            stale_rounds = 0
+            for _ in range(max_scrolls):
+                previous_count = len(pins)
+                for item in page.eval_on_selector_all("a[href*='/pin/']", _PIN_COLLECTOR_JS):
+                    pin_id = str(item.get("pinId") or "")
+                    image_url = str(item.get("imageUrl") or "")
+                    if pin_id and image_url and pin_id not in pins:
+                        pins[pin_id] = image_url
+
+                if len(pins) >= limit:
+                    break
+                stale_rounds = 0 if len(pins) > previous_count else stale_rounds + 1
+                if stale_rounds >= 14:
+                    break
+
+                page.mouse.wheel(0, 2600)
+                page.wait_for_timeout(1200)
+        finally:
+            close_browser()
 
     return _normalize_pinimg_urls(list(pins.values()))[:limit]
+
+
+def open_pinterest_session(url: str) -> dict[str, str]:
+    validate_url(url)
+    edge_path = _find_edge()
+    if edge_path is None:
+        raise ValueError("Microsoft Edge was not found for Pinterest login.")
+
+    PINTEREST_PROFILE_DIR.mkdir(parents=True, exist_ok=True)
+    subprocess.Popen(
+        [
+            str(edge_path),
+            f"--user-data-dir={PINTEREST_PROFILE_DIR.resolve()}",
+            "--new-window",
+            url,
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    return {"profile": str(PINTEREST_PROFILE_DIR.resolve()), "url": url}
 
 
 _PIN_COLLECTOR_JS = """

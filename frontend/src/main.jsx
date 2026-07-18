@@ -219,10 +219,29 @@ function App() {
         body: JSON.stringify({
           url: url.trim(),
           rotation,
-          limit: 100,
+          limit: 500,
+          use_session: true,
+          max_scrolls: 180,
         }),
       });
       setBoardResult(await response.json());
+    });
+  }
+
+  async function openPinterestLogin() {
+    if (!url.trim()) return;
+    await run("Abrindo sessao do Pinterest", async () => {
+      const response = await apiFetch("/api/pinterest-login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: url.trim() }),
+      });
+      const body = await response.json();
+      setBoardPreview({
+        count: 0,
+        urls: [],
+        message: `Sessao aberta no Edge. Faca login e volte aqui para verificar/exportar. Perfil: ${body.profile}`,
+      });
     });
   }
 
@@ -234,7 +253,9 @@ function App() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           url: url.trim(),
-          limit: 150,
+          limit: 500,
+          use_session: true,
+          max_scrolls: 180,
         }),
       });
       setBoardPreview(await response.json());
@@ -324,6 +345,10 @@ function App() {
             <Sparkles size={18} />
             <span>Verificar board</span>
           </button>
+          <button className="file-button secondary-file-button" onClick={openPinterestLogin}>
+            <Monitor size={18} />
+            <span>Sessao Pinterest</span>
+          </button>
           <button className="file-button secondary-file-button" onClick={exportPinterestBoard}>
             <FolderDown size={18} />
             <span>Board Pinterest</span>
@@ -403,7 +428,10 @@ function App() {
                 <strong>{boardPreview.count}</strong>
                 <span> pin(s) capturados nesta pagina</span>
               </div>
-              <p>Se esse numero estiver baixo, o Pinterest nao liberou a pasta inteira sem login.</p>
+              <p>
+                {boardPreview.message ||
+                  "Se esse numero estiver baixo, clique em Sessao Pinterest, faca login no Edge e verifique de novo."}
+              </p>
             </div>
           )}
         </section>

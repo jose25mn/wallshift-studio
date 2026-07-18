@@ -8,5 +8,6 @@ uploads/
 frontend/node_modules/
 frontend/dist/
 .agents/
+.browser/
 *.log
 *.err.log
