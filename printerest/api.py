@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import shutil
 from dataclasses import asdict
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -51,6 +52,13 @@ class SaveDownloadsRequest(BaseModel):
     path: str
 
 
+class BatchRenderRequest(BaseModel):
+    source_paths: list[str]
+    targets: list[TargetRequest]
+    rotation: int = 0
+    folder_name: str | None = None
+
+
 app = FastAPI(title="WallShift Studio Local API")
 app.add_middleware(
     CORSMiddleware,
@@ -91,6 +99,19 @@ def upload_image(file: Annotated[UploadFile, File()]) -> dict[str, object]:
     with destination.open("wb") as output:
         shutil.copyfileobj(file.file, output)
     return _asset_response(destination)
+
+
+@app.post("/api/upload-batch")
+def upload_batch(files: Annotated[list[UploadFile], File()]) -> dict[str, object]:
+    uploaded: list[dict[str, object]] = []
+    for file in files:
+        suffix = Path(file.filename or "image.jpg").suffix.lower() or ".jpg"
+        stem = _safe_stem(Path(file.filename or "image").stem)
+        destination = _dedupe(UPLOAD_DIR / f"{stem}{suffix}")
+        with destination.open("wb") as output:
+            shutil.copyfileobj(file.file, output)
+        uploaded.append(_asset_response(destination))
+    return {"uploaded": uploaded}
 
 
 @app.post("/api/download")
@@ -196,6 +217,53 @@ def save_to_downloads(request: SaveDownloadsRequest) -> dict[str, object]:
     }
 
 
+@app.post("/api/batch-render-downloads")
+def batch_render_to_downloads(request: BatchRenderRequest) -> dict[str, object]:
+    if not request.source_paths:
+        raise ValueError("Select at least one source image.")
+    if not request.targets:
+        raise ValueError("Select at least one monitor.")
+
+    folder_name = request.folder_name or datetime.now().strftime("wallshift-%Y%m%d-%H%M%S")
+    batch_dir = _dedupe_dir(Path.home() / "Downloads" / "WallShift Studio" / _safe_stem(folder_name))
+    batch_dir.mkdir(parents=True, exist_ok=True)
+
+    results: list[dict[str, object]] = []
+    for source in request.source_paths:
+        rendered = render_wallpaper(
+            RenderRequest(
+                source_path=source,
+                targets=request.targets,
+                rotation=request.rotation,
+                apply=False,
+            )
+        )
+        source_dir = batch_dir / _safe_stem(Path(source).stem)
+        source_dir.mkdir(parents=True, exist_ok=True)
+
+        copied: list[dict[str, str]] = []
+        for item in rendered["generated"]:
+            generated_path = _resolve_project_path(str(item["path"]))
+            destination = _dedupe(source_dir / generated_path.name)
+            shutil.copy2(generated_path, destination)
+            copied.append({"name": destination.name, "path": str(destination)})
+
+        combined_path = _resolve_project_path(str(rendered["combined"]["path"]))
+        combined_destination = _dedupe(source_dir / combined_path.name)
+        shutil.copy2(combined_path, combined_destination)
+
+        results.append(
+            {
+                "source": source,
+                "folder": str(source_dir),
+                "combined": str(combined_destination),
+                "generated": copied,
+            }
+        )
+
+    return {"saved": True, "folder": str(batch_dir), "count": len(results), "results": results}
+
+
 def _asset_response(path: Path) -> dict[str, object]:
     resolved = path.resolve()
     relative = resolved.relative_to(ROOT.resolve())
@@ -246,6 +314,21 @@ def _dedupe(path: Path) -> Path:
 
 def _safe_monitor_name(monitor: DisplayMonitor) -> str:
     return monitor.id.replace("\\", "").replace(".", "").lower() or monitor.name.lower()
+
+
+def _safe_stem(value: str) -> str:
+    safe = "".join(char if char.isalnum() or char in "._- " else "-" for char in value)
+    return safe.strip(" .-_") or "wallpaper"
+
+
+def _dedupe_dir(path: Path) -> Path:
+    if not path.exists():
+        return path
+    for index in range(2, 10000):
+        candidate = path.with_name(f"{path.name}-{index}")
+        if not candidate.exists():
+            return candidate
+    raise FileExistsError(f"Could not create a unique folder for {path}")
 
 
 def _fit(value: str) -> str:

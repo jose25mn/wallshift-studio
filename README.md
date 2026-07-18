@@ -168,3 +168,5 @@ A interface fica em `http://127.0.0.1:8765`.
 Depois de enviar ou baixar uma imagem, use os botoes de rotacao para corrigir imagens que vieram em retrato por engano antes de gerar/aplicar o wallpaper. A rotacao e aplicada antes do Real-ESRGAN e antes da adaptacao por monitor.
 
 Use o botao `Downloads` para salvar o wallpaper final combinado na pasta `Downloads` do Windows.
+
+Use `Pasta/lote` para selecionar varias imagens ou uma pasta de imagens. O botao `Salvar lote` gera upscale/adaptacao para todos os monitores selecionados e salva as variacoes em `Downloads\WallShift Studio\...`.

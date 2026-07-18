@@ -30,6 +30,8 @@ function App() {
   const [fits, setFits] = useState({});
   const [selectedMonitors, setSelectedMonitors] = useState({});
   const [source, setSource] = useState(null);
+  const [batchSources, setBatchSources] = useState([]);
+  const [batchResult, setBatchResult] = useState(null);
   const [rotation, setRotation] = useState(0);
   const [url, setUrl] = useState("");
   const [rendered, setRendered] = useState(null);
@@ -104,6 +106,28 @@ function App() {
     });
   }
 
+  async function uploadBatch(event) {
+    const files = Array.from(event.target.files || []);
+    if (files.length === 0) return;
+
+    await run(`Enviando ${files.length} imagem(ns)`, async () => {
+      const form = new FormData();
+      for (const file of files) {
+        form.append("files", file);
+      }
+      const response = await apiFetch("/api/upload-batch", {
+        method: "POST",
+        body: form,
+      });
+      const body = await response.json();
+      setBatchSources(body.uploaded || []);
+      setBatchResult(null);
+      if (!source && body.uploaded?.[0]) {
+        setSource(body.uploaded[0]);
+      }
+    });
+  }
+
   async function downloadUrl() {
     if (!url.trim()) return;
     await run("Baixando imagem", async () => {
@@ -160,6 +184,27 @@ function App() {
       });
       const saved = await response.json();
       setRendered((current) => ({ ...current, saved }));
+    });
+  }
+
+  async function saveBatchToDownloads() {
+    if (batchSources.length === 0) return;
+    if (selectedCount === 0) {
+      setError("Selecione pelo menos um monitor.");
+      return;
+    }
+
+    await run("Gerando lote em Downloads", async () => {
+      const response = await apiFetch("/api/batch-render-downloads", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          source_paths: batchSources.map((item) => item.path),
+          targets: targetPayload,
+          rotation,
+        }),
+      });
+      setBatchResult(await response.json());
     });
   }
 
@@ -220,6 +265,18 @@ function App() {
             <span>Enviar arquivo</span>
             <input type="file" accept="image/*" onChange={uploadFile} />
           </label>
+          <label className="file-button secondary-file-button">
+            <FolderDown size={18} />
+            <span>Pasta/lote</span>
+            <input
+              type="file"
+              accept="image/*"
+              multiple
+              webkitdirectory=""
+              directory=""
+              onChange={uploadBatch}
+            />
+          </label>
           <div className="url-row">
             <input
               value={url}
@@ -271,6 +328,23 @@ function App() {
                 <RotateCw size={18} />
               </button>
               <span>{rotation} graus</span>
+            </div>
+          )}
+          {batchSources.length > 0 && (
+            <div className="batch-box">
+              <div>
+                <strong>{batchSources.length}</strong>
+                <span> imagem(ns) no lote</span>
+              </div>
+              <button
+                className="primary-button"
+                onClick={saveBatchToDownloads}
+                disabled={selectedCount === 0 || Boolean(busy)}
+              >
+                <FolderDown size={17} />
+                <span>Salvar lote</span>
+              </button>
+              {batchResult && <p>Salvo em {batchResult.folder}</p>}
             </div>
           )}
         </section>

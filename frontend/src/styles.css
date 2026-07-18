@@ -141,6 +141,23 @@ input {
   font-size: 13px;
 }
 
+.batch-box {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin-top: 12px;
+  padding: 10px;
+  display: grid;
+  gap: 8px;
+  background: var(--surface-soft);
+}
+
+.batch-box p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
 .panel {
   border-top: 1px solid var(--border);
   padding: 18px 0;
@@ -169,6 +186,10 @@ button {
 
 .file-button {
   width: 100%;
+}
+
+.secondary-file-button {
+  margin-top: 10px;
 }
 
 .file-button input {
