@@ -5,7 +5,8 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import FastAPI, File, UploadFile
+import requests
+from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -94,8 +95,12 @@ def upload_image(file: Annotated[UploadFile, File()]) -> dict[str, object]:
 
 @app.post("/api/download")
 def download_image(request: UrlRequest) -> dict[str, object]:
-    path = download_wallpaper(request.url, DOWNLOAD_DIR)
-    return _asset_response(path)
+    return _download_url(request.url)
+
+
+@app.get("/api/download")
+def download_image_get(url: str) -> dict[str, object]:
+    return _download_url(url)
 
 
 @app.post("/api/render")
@@ -202,6 +207,21 @@ def _asset_response(path: Path) -> dict[str, object]:
         "url": url,
         "name": resolved.name,
     }
+
+
+def _download_url(url: str) -> dict[str, object]:
+    try:
+        path = download_wallpaper(url, DOWNLOAD_DIR)
+    except requests.HTTPError as exc:
+        status = exc.response.status_code if exc.response is not None else 400
+        raise HTTPException(
+            status_code=400,
+            detail=f"Could not download the image. Remote server returned HTTP {status}.",
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    return _asset_response(path)
 
 
 def _resolve_project_path(path: str) -> Path:

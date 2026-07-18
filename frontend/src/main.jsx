@@ -175,6 +175,18 @@ function App() {
     }
   }
 
+  function rotateLeft() {
+    setRotation((current) => (current + 270) % 360);
+  }
+
+  function rotateRight() {
+    setRotation((current) => (current + 90) % 360);
+  }
+
+  function rotateHalfTurn() {
+    setRotation((current) => (current + 180) % 360);
+  }
+
   function selectAllMonitors(selected) {
     setSelectedMonitors(
       Object.fromEntries(monitors.map((monitor) => [monitor.id, selected])),
@@ -239,21 +251,21 @@ function App() {
             <div className="rotation-tools">
               <button
                 className="ghost-button"
-                onClick={() => setRotation((current) => (current + 270) % 360)}
+                onClick={rotateLeft}
                 title="Girar para esquerda"
               >
                 <RotateCcw size={18} />
               </button>
               <button
                 className="ghost-button"
-                onClick={() => setRotation((current) => (current + 180) % 360)}
+                onClick={rotateHalfTurn}
                 title="Girar 180 graus"
               >
                 <span>180</span>
               </button>
               <button
                 className="ghost-button"
-                onClick={() => setRotation((current) => (current + 90) % 360)}
+                onClick={rotateRight}
                 title="Girar para direita"
               >
                 <RotateCw size={18} />
@@ -410,6 +422,18 @@ function App() {
       {previewOpen && source && (
         <div className="modal-backdrop" onClick={() => setPreviewOpen(false)}>
           <div className="image-modal" onClick={(event) => event.stopPropagation()}>
+            <div className="modal-tools">
+              <button className="ghost-button" onClick={rotateLeft} title="Girar para esquerda">
+                <RotateCcw size={19} />
+              </button>
+              <button className="ghost-button" onClick={rotateHalfTurn} title="Girar 180 graus">
+                <span>180</span>
+              </button>
+              <button className="ghost-button" onClick={rotateRight} title="Girar para direita">
+                <RotateCw size={19} />
+              </button>
+              <span>{rotation} graus</span>
+            </div>
             <button className="modal-close" onClick={() => setPreviewOpen(false)} title="Fechar">
               <X size={20} />
             </button>
@@ -443,7 +467,8 @@ async function apiFetch(path, options) {
     } catch {
       detail = await response.text();
     }
-    throw new Error(`API ${response.status}: ${detail || response.statusText}`);
+    const method = options?.method || "GET";
+    throw new Error(`${method} ${path} -> API ${response.status}: ${detail || response.statusText}`);
   }
   return response;
 }
