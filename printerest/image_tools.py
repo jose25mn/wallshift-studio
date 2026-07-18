@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from PIL import Image, ImageEnhance, ImageFilter, ImageOps
 
@@ -13,6 +13,8 @@ from .upscaler import upscale_with_realesrgan
 INPUT_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tiff"}
 Image.MAX_IMAGE_PIXELS = 350_000_000
 MAX_WORKING_SOURCE_PIXELS = 8_500_000
+FALLBACK_UPSCALER_MODEL = "realesr-animevideov3"
+FALLBACK_UPSCALER_TILE = 256
 
 
 @dataclass(frozen=True)
@@ -136,9 +138,37 @@ def prepare_working_image(
         )
     )
     if destination.exists():
-        return destination
+        if not is_broken_upscale(destination):
+            return destination
+        destination.unlink(missing_ok=True)
 
-    return upscale_with_realesrgan(input_path, destination, source_size, config)
+    upscaled = upscale_with_realesrgan(input_path, destination, source_size, config)
+    if not is_broken_upscale(upscaled):
+        return upscaled
+
+    upscaled.unlink(missing_ok=True)
+    fallback_config = replace(
+        config,
+        upscaler_model=FALLBACK_UPSCALER_MODEL,
+        upscaler_tile=FALLBACK_UPSCALER_TILE,
+    )
+    fallback_destination = (
+        cache_dir
+        / (
+            f"{input_path.stem}-{_safe_cache_part(fallback_config.upscaler_model)}"
+            f"-x{fallback_config.upscaler_scale}-tile{fallback_config.upscaler_tile}.png"
+        )
+    )
+    if fallback_destination.exists() and not is_broken_upscale(fallback_destination):
+        return fallback_destination
+    fallback_destination.unlink(missing_ok=True)
+
+    fallback = upscale_with_realesrgan(input_path, fallback_destination, source_size, fallback_config)
+    if not is_broken_upscale(fallback):
+        return fallback
+
+    fallback.unlink(missing_ok=True)
+    return input_path
 
 
 def save_image(image: Image.Image, destination: Path, config: AppConfig) -> None:
@@ -168,3 +198,17 @@ def _max_size_for_pixels(size: tuple[int, int], max_pixels: int) -> tuple[int, i
     width, height = size
     scale = (max_pixels / (width * height)) ** 0.5
     return max(1, int(width * scale)), max(1, int(height * scale))
+
+
+def is_broken_upscale(path: Path) -> bool:
+    try:
+        with Image.open(path) as image:
+            if image.width * image.height < 1_000_000:
+                return False
+            sample = image.convert("RGB")
+            sample.thumbnail((64, 64), Image.Resampling.BILINEAR)
+            extrema = sample.getextrema()
+            return all(channel_max <= 1 for _, channel_max in extrema)
+    except OSError:
+        return True
+    return False
