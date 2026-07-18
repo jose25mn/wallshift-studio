@@ -15,6 +15,7 @@ Image.MAX_IMAGE_PIXELS = 350_000_000
 MAX_WORKING_SOURCE_PIXELS = 8_500_000
 FALLBACK_UPSCALER_MODEL = "realesr-animevideov3"
 FALLBACK_UPSCALER_TILE = 256
+FALLBACK_UPSCALER_SCALE = 2
 
 
 @dataclass(frozen=True)
@@ -150,6 +151,7 @@ def prepare_working_image(
     fallback_config = replace(
         config,
         upscaler_model=FALLBACK_UPSCALER_MODEL,
+        upscaler_scale=min(config.upscaler_scale, FALLBACK_UPSCALER_SCALE),
         upscaler_tile=FALLBACK_UPSCALER_TILE,
     )
     fallback_destination = (
@@ -208,7 +210,65 @@ def is_broken_upscale(path: Path) -> bool:
             sample = image.convert("RGB")
             sample.thumbnail((64, 64), Image.Resampling.BILINEAR)
             extrema = sample.getextrema()
-            return all(channel_max <= 1 for _, channel_max in extrema)
+            if all(channel_max <= 1 for _, channel_max in extrema):
+                return True
+            return has_grid_artifacts(image)
     except OSError:
         return True
     return False
+
+
+def has_grid_artifacts(image: Image.Image) -> bool:
+    sample = image.convert("L")
+    sample.thumbnail((1024, 1024), Image.Resampling.BILINEAR)
+    width, height = sample.size
+    if width < 256 or height < 256:
+        return False
+
+    pixels = sample.load()
+    vertical_diffs = [
+        _column_diff(pixels, x, height)
+        for x in range(1, width)
+    ]
+    horizontal_diffs = [
+        _row_diff(pixels, y, width)
+        for y in range(1, height)
+    ]
+    baseline = _median(vertical_diffs + horizontal_diffs)
+    if baseline <= 0:
+        return False
+
+    for spacing in (32, 64, 128, 256):
+        if width // spacing < 3 and height // spacing < 3:
+            continue
+        seam_diffs = [
+            vertical_diffs[x - 1]
+            for x in range(spacing, width, spacing)
+        ] + [
+            horizontal_diffs[y - 1]
+            for y in range(spacing, height, spacing)
+        ]
+        if len(seam_diffs) < 4:
+            continue
+        seam_score = sum(seam_diffs) / len(seam_diffs)
+        if seam_score > max(18, baseline * 2.8):
+            return True
+    return False
+
+
+def _column_diff(pixels, x: int, height: int) -> float:
+    return sum(abs(pixels[x, y] - pixels[x - 1, y]) for y in range(height)) / height
+
+
+def _row_diff(pixels, y: int, width: int) -> float:
+    return sum(abs(pixels[x, y] - pixels[x, y - 1]) for x in range(width)) / width
+
+
+def _median(values: list[float]) -> float:
+    if not values:
+        return 0
+    ordered = sorted(values)
+    midpoint = len(ordered) // 2
+    if len(ordered) % 2:
+        return ordered[midpoint]
+    return (ordered[midpoint - 1] + ordered[midpoint]) / 2
