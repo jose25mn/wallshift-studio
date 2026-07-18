@@ -426,7 +426,7 @@ function App() {
             <div className="batch-box">
               <div>
                 <strong>{boardPreview.count}</strong>
-                <span> pin(s) capturados nesta pagina</span>
+                <span> imagem(ns) unica(s) capturada(s) da pasta</span>
               </div>
               <p>
                 {boardPreview.message ||

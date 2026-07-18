@@ -72,15 +72,17 @@ def download_pinterest_board(
     response = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=30)
     response.raise_for_status()
 
-    image_urls = extract_pinterest_image_urls(response.text)
-    if len(image_urls) < limit:
+    static_urls = extract_pinterest_image_urls(response.text)
+    image_urls = static_urls
+    if len(static_urls) < limit:
         browser_urls = extract_pinterest_board_with_browser(
             url,
             limit=limit,
             use_session=use_session,
             max_scrolls=max_scrolls,
         )
-        image_urls = _normalize_pinimg_urls([*image_urls, *browser_urls])
+        if browser_urls:
+            image_urls = browser_urls
     if not image_urls:
         raise ValueError(
             "Could not find public images in this Pinterest board. "
@@ -117,6 +119,7 @@ def extract_pinterest_board_with_browser(
 
     validate_url(url)
     pins: dict[str, str] = {}
+    feed_pins: dict[str, str] = {}
     with sync_playwright() as playwright:
         connected_browser = None
         if use_session:
@@ -126,7 +129,7 @@ def extract_pinterest_board_with_browser(
                     timeout=2500,
                 )
                 context = connected_browser.contexts[0]
-                page = context.pages[0] if context.pages else context.new_page()
+                page = context.new_page()
                 close_browser = connected_browser.close
             except Exception:
                 PINTEREST_PROFILE_DIR.mkdir(parents=True, exist_ok=True)
@@ -146,7 +149,7 @@ def extract_pinterest_board_with_browser(
                             "Feche a janela aberta pelo WallShift, clique em Sessao Brave de novo e depois Verificar board."
                         ) from exc
                     raise
-                page = context.pages[0] if context.pages else context.new_page()
+                page = context.new_page()
                 close_browser = context.close
         else:
             browser = playwright.chromium.launch(
@@ -157,22 +160,37 @@ def extract_pinterest_board_with_browser(
             page = browser.new_page(user_agent=USER_AGENT, viewport={"width": 1440, "height": 1800})
             close_browser = browser.close
 
+        def collect_board_feed(response) -> None:
+            if "BoardFeedResource/get" not in response.url:
+                return
+            try:
+                for pin_id, image_url in _extract_board_feed_pins(response.json()).items():
+                    feed_pins[pin_id] = image_url
+            except Exception:
+                return
+
+        page.on("response", collect_board_feed)
         try:
             page.goto(url, wait_until="domcontentloaded", timeout=60_000)
             page.wait_for_timeout(5000)
             stale_rounds = 0
             for _ in range(max_scrolls):
-                previous_count = len(pins)
-                for item in page.eval_on_selector_all("a[href*='/pin/']", _PIN_COLLECTOR_JS):
+                previous_count = len(feed_pins) if feed_pins else len(pins)
+                batch = page.evaluate(_PIN_COLLECTOR_JS)
+                for item in batch.get("items", []):
                     pin_id = str(item.get("pinId") or "")
                     image_url = str(item.get("imageUrl") or "")
                     if pin_id and image_url and pin_id not in pins:
                         pins[pin_id] = image_url
 
-                if len(pins) >= limit:
+                current_count = len(feed_pins) if feed_pins else len(pins)
+                if current_count >= limit:
                     break
-                stale_rounds = 0 if len(pins) > previous_count else stale_rounds + 1
-                if stale_rounds >= 14:
+                if batch.get("reachedRecommendations") and not feed_pins:
+                    break
+                stale_rounds = 0 if current_count > previous_count else stale_rounds + 1
+                max_stale_rounds = 30 if feed_pins else 14
+                if stale_rounds >= max_stale_rounds:
                     break
 
                 page.mouse.wheel(0, 2600)
@@ -180,7 +198,70 @@ def extract_pinterest_board_with_browser(
         finally:
             close_browser()
 
+    if feed_pins:
+        return _normalize_pinimg_urls(list(feed_pins.values()))[:limit]
     return _normalize_pinimg_urls(list(pins.values()))[:limit]
+
+
+def _extract_board_feed_pins(payload: object) -> dict[str, str]:
+    if not isinstance(payload, dict):
+        return {}
+    data = payload.get("resource_response", {}).get("data", [])
+    if not isinstance(data, list):
+        return {}
+
+    pins: dict[str, str] = {}
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        pin_id = str(item.get("id") or "")
+        image_url = _best_pin_image_url(item)
+        if pin_id and image_url:
+            pins[pin_id] = image_url
+    return pins
+
+
+def _best_pin_image_url(pin: dict[str, object]) -> str:
+    direct = _best_image_from_sizes(pin.get("images"))
+    if direct:
+        return direct
+
+    story_data = pin.get("story_pin_data")
+    if not isinstance(story_data, dict):
+        return ""
+    pages = []
+    for key in ("pages", "pages_preview"):
+        value = story_data.get(key)
+        if isinstance(value, list):
+            pages.extend(value)
+    for page in pages:
+        if not isinstance(page, dict):
+            continue
+        blocks = page.get("blocks")
+        if not isinstance(blocks, list):
+            continue
+        for block in blocks:
+            if not isinstance(block, dict):
+                continue
+            image = block.get("image")
+            if not isinstance(image, dict):
+                continue
+            image_url = _best_image_from_sizes(image.get("images"))
+            if image_url:
+                return image_url
+    return ""
+
+
+def _best_image_from_sizes(images: object) -> str:
+    if not isinstance(images, dict):
+        return ""
+    for size in ("orig", "originals", "1200x", "736x", "564x", "474x", "236x"):
+        item = images.get(size)
+        if isinstance(item, dict):
+            url = item.get("url")
+            if isinstance(url, str) and "i.pinimg.com" in url:
+                return url
+    return ""
 
 
 def open_pinterest_session(url: str) -> dict[str, str]:
@@ -223,13 +304,56 @@ def pinterest_browser_info() -> dict[str, str | None]:
 
 
 _PIN_COLLECTOR_JS = """
-(anchors) => anchors.map((anchor) => {
-  const href = anchor.getAttribute('href') || '';
-  const match = href.match(/\\/pin\\/(\\d+)/);
-  const img = anchor.querySelector('img');
-  const imageUrl = img ? (img.currentSrc || img.src) : '';
-  return { pinId: match ? match[1] : '', imageUrl };
-}).filter((item) => item.pinId && item.imageUrl && item.imageUrl.includes('i.pinimg.com'))
+() => {
+  const recommendationPhrases = [
+    'mais ideias',
+    'ideias semelhantes',
+    'pins semelhantes',
+    'talvez voce curta',
+    'talvez você curta',
+    'more ideas',
+    'more like this',
+    'similar ideas',
+    'you might like',
+    'more to explore'
+  ];
+  const isVisible = (element) => {
+    const style = window.getComputedStyle(element);
+    const rect = element.getBoundingClientRect();
+    return style.visibility !== 'hidden' &&
+      style.display !== 'none' &&
+      rect.width > 0 &&
+      rect.height > 0 &&
+      rect.bottom >= 0 &&
+      rect.top <= window.innerHeight;
+  };
+  const headings = Array.from(document.querySelectorAll('h1,h2,h3,h4,[role="heading"]'));
+  const cutoff = headings
+    .filter(isVisible)
+    .map((element) => ({
+      text: (element.innerText || element.textContent || '').trim().toLowerCase(),
+      top: element.getBoundingClientRect().top,
+    }))
+    .filter((item) => recommendationPhrases.some((phrase) => item.text.includes(phrase)))
+    .sort((a, b) => a.top - b.top)[0];
+  const cutoffTop = cutoff ? cutoff.top : null;
+  const items = Array.from(document.querySelectorAll("a[href*='/pin/']")).map((anchor) => {
+    const rect = anchor.getBoundingClientRect();
+    if (cutoffTop !== null && rect.top >= cutoffTop - 20) {
+      return null;
+    }
+    const href = anchor.getAttribute('href') || '';
+    const match = href.match(/\\/pin\\/(\\d+)/);
+    const img = anchor.querySelector('img');
+    const imageUrl = img ? (img.currentSrc || img.src) : '';
+    return {
+      pinId: match ? match[1] : '',
+      imageUrl,
+      top: rect.top,
+    };
+  }).filter((item) => item && item.pinId && item.imageUrl && item.imageUrl.includes('i.pinimg.com'));
+  return { items, reachedRecommendations: Boolean(cutoff) };
+}
 """
 
 
