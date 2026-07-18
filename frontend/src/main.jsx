@@ -393,6 +393,10 @@ function App() {
               <dt>Modelo</dt>
               <dd>{status?.upscaler_model || "-"}</dd>
             </div>
+            <div>
+              <dt>API</dt>
+              <dd>{status?.api_version || "-"}</dd>
+            </div>
           </dl>
         </section>
       </aside>

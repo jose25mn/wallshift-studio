@@ -87,6 +87,8 @@ app.mount("/files/output", StaticFiles(directory=OUTPUT_DIR), name="output")
 def status() -> dict[str, object]:
     config = load_config(CONFIG_PATH)
     return {
+        "app": "WallShift Studio",
+        "api_version": "2026.07.18-board-export",
         "upscaler": config.upscaler,
         "upscaler_model": config.upscaler_model,
         "upscaler_exe": config.upscaler_exe,
