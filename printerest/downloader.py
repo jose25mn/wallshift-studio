@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import mimetypes
+import os
 import shutil
 import re
 import subprocess
@@ -17,7 +18,7 @@ USER_AGENT = (
     "AppleWebKit/537.36 (KHTML, like Gecko) "
     "Chrome/126.0 Safari/537.36"
 )
-PINTEREST_PROFILE_DIR = Path(".browser") / "pinterest-edge-profile"
+PINTEREST_PROFILE_DIR = Path(".browser") / "pinterest-browser-profile"
 
 
 class PreviewImageParser(HTMLParser):
@@ -108,9 +109,10 @@ def extract_pinterest_board_with_browser(
     except ImportError as exc:
         raise ValueError("Playwright is required to render Pinterest boards.") from exc
 
-    edge_path = _find_edge()
-    if edge_path is None:
-        raise ValueError("Microsoft Edge was not found for Pinterest board rendering.")
+    browser = _find_chromium_browser()
+    if browser is None:
+        raise ValueError("Brave, Chrome, or Microsoft Edge was not found for Pinterest board rendering.")
+    browser_name, browser_path = browser
 
     validate_url(url)
     pins: dict[str, str] = {}
@@ -119,7 +121,7 @@ def extract_pinterest_board_with_browser(
             PINTEREST_PROFILE_DIR.mkdir(parents=True, exist_ok=True)
             context = playwright.chromium.launch_persistent_context(
                 user_data_dir=str(PINTEREST_PROFILE_DIR),
-                executable_path=str(edge_path),
+                executable_path=str(browser_path),
                 headless=True,
                 args=["--disable-gpu"],
                 user_agent=USER_AGENT,
@@ -129,7 +131,7 @@ def extract_pinterest_board_with_browser(
             close_browser = context.close
         else:
             browser = playwright.chromium.launch(
-                executable_path=str(edge_path),
+                executable_path=str(browser_path),
                 headless=True,
                 args=["--disable-gpu", "--no-sandbox"],
             )
@@ -164,14 +166,15 @@ def extract_pinterest_board_with_browser(
 
 def open_pinterest_session(url: str) -> dict[str, str]:
     validate_url(url)
-    edge_path = _find_edge()
-    if edge_path is None:
-        raise ValueError("Microsoft Edge was not found for Pinterest login.")
+    browser = _find_chromium_browser()
+    if browser is None:
+        raise ValueError("Brave, Chrome, or Microsoft Edge was not found for Pinterest login.")
+    browser_name, browser_path = browser
 
     PINTEREST_PROFILE_DIR.mkdir(parents=True, exist_ok=True)
     subprocess.Popen(
         [
-            str(edge_path),
+            str(browser_path),
             f"--user-data-dir={PINTEREST_PROFILE_DIR.resolve()}",
             "--new-window",
             url,
@@ -179,7 +182,19 @@ def open_pinterest_session(url: str) -> dict[str, str]:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
-    return {"profile": str(PINTEREST_PROFILE_DIR.resolve()), "url": url}
+    return {"browser": browser_name, "profile": str(PINTEREST_PROFILE_DIR.resolve()), "url": url}
+
+
+def pinterest_browser_info() -> dict[str, str | None]:
+    browser = _find_chromium_browser()
+    if browser is None:
+        return {"browser": None, "browser_path": None, "profile": str(PINTEREST_PROFILE_DIR.resolve())}
+    browser_name, browser_path = browser
+    return {
+        "browser": browser_name,
+        "browser_path": str(browser_path),
+        "profile": str(PINTEREST_PROFILE_DIR.resolve()),
+    }
 
 
 _PIN_COLLECTOR_JS = """
@@ -262,6 +277,40 @@ def _pinimg_signature(url: str) -> str:
     if len(parts) >= 4 and parts[0] in {"originals", "236x", "474x", "564x", "736x"}:
         return "/".join(parts[1:])
     return url
+
+
+def _find_chromium_browser() -> tuple[str, Path] | None:
+    override = os.environ.get("WALLSHIFT_BROWSER_PATH")
+    if override:
+        override_path = Path(override)
+        if override_path.exists():
+            return override_path.stem, override_path
+
+    local_app_data = Path(os.environ.get("LOCALAPPDATA", ""))
+    candidates = [
+        ("Brave", local_app_data / "BraveSoftware/Brave-Browser/Application/brave.exe"),
+        ("Brave", Path("C:/Program Files/BraveSoftware/Brave-Browser/Application/brave.exe")),
+        ("Brave", Path("C:/Program Files (x86)/BraveSoftware/Brave-Browser/Application/brave.exe")),
+        ("Chrome", local_app_data / "Google/Chrome/Application/chrome.exe"),
+        ("Chrome", Path("C:/Program Files/Google/Chrome/Application/chrome.exe")),
+        ("Chrome", Path("C:/Program Files (x86)/Google/Chrome/Application/chrome.exe")),
+        ("Edge", Path("C:/Program Files/Microsoft/Edge/Application/msedge.exe")),
+        ("Edge", Path("C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe")),
+    ]
+    for name, candidate in candidates:
+        if candidate.exists():
+            return name, candidate
+
+    path_names = [
+        ("Brave", "brave.exe"),
+        ("Chrome", "chrome.exe"),
+        ("Edge", "msedge.exe"),
+    ]
+    for name, executable in path_names:
+        path = shutil.which(executable)
+        if path:
+            return name, Path(path)
+    return None
 
 
 def _find_edge() -> Path | None:

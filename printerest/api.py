@@ -14,7 +14,12 @@ from pydantic import BaseModel
 from PIL import Image, ImageOps
 
 from .config import AppConfig, MonitorProfile, load_config
-from .downloader import download_pinterest_board, download_wallpaper, open_pinterest_session
+from .downloader import (
+    download_pinterest_board,
+    download_wallpaper,
+    open_pinterest_session,
+    pinterest_browser_info,
+)
 from .image_tools import fit_to_profile, prepare_working_image, save_image
 from .monitors import DisplayMonitor, detect_monitors, virtual_bounds
 from .wallpaper import apply_wallpaper
@@ -97,10 +102,11 @@ def status() -> dict[str, object]:
     config = load_config(CONFIG_PATH)
     return {
         "app": "WallShift Studio",
-        "api_version": "2026.07.18-pinterest-session",
+        "api_version": "2026.07.18-browser-session",
         "upscaler": config.upscaler,
         "upscaler_model": config.upscaler_model,
         "upscaler_exe": config.upscaler_exe,
+        "pinterest_browser": pinterest_browser_info(),
         "output_dir": str(OUTPUT_DIR),
     }
 

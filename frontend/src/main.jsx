@@ -240,7 +240,7 @@ function App() {
       setBoardPreview({
         count: 0,
         urls: [],
-        message: `Sessao aberta no Edge. Faca login e volte aqui para verificar/exportar. Perfil: ${body.profile}`,
+        message: `Sessao aberta no ${body.browser || "navegador"}. Faca login e volte aqui para verificar/exportar. Perfil: ${body.profile}`,
       });
     });
   }
@@ -347,7 +347,7 @@ function App() {
           </button>
           <button className="file-button secondary-file-button" onClick={openPinterestLogin}>
             <Monitor size={18} />
-            <span>Sessao Pinterest</span>
+            <span>Sessao {status?.pinterest_browser?.browser || "Pinterest"}</span>
           </button>
           <button className="file-button secondary-file-button" onClick={exportPinterestBoard}>
             <FolderDown size={18} />
@@ -430,7 +430,7 @@ function App() {
               </div>
               <p>
                 {boardPreview.message ||
-                  "Se esse numero estiver baixo, clique em Sessao Pinterest, faca login no Edge e verifique de novo."}
+                  "Se esse numero estiver baixo, abra a sessao do navegador, faca login e verifique de novo."}
               </p>
             </div>
           )}
