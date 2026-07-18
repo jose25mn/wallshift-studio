@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import mimetypes
+import shutil
 import re
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urljoin, urlparse
+from urllib.parse import unquote, urljoin, urlparse
 
 import requests
 
@@ -55,6 +56,67 @@ def download_wallpaper(url: str, output_dir: Path) -> Path:
     return destination
 
 
+def download_pinterest_board(url: str, output_dir: Path, limit: int = 100) -> list[Path]:
+    validate_url(url)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    response = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=30)
+    response.raise_for_status()
+
+    image_urls = extract_pinterest_image_urls(response.text)
+    if len(image_urls) <= 1:
+        image_urls = extract_pinterest_board_with_browser(url, limit=limit)
+    if not image_urls:
+        raise ValueError(
+            "Could not find public images in this Pinterest board. "
+            "Open/public boards usually work, but Pinterest may hide some images behind JavaScript/login."
+        )
+
+    downloaded: list[Path] = []
+    for image_url in image_urls[:limit]:
+        try:
+            downloaded.append(download_wallpaper(image_url, output_dir))
+        except requests.RequestException:
+            continue
+
+    if not downloaded:
+        raise ValueError("Found image references, but none could be downloaded.")
+    return downloaded
+
+
+def extract_pinterest_board_with_browser(url: str, limit: int = 100) -> list[str]:
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError as exc:
+        raise ValueError("Playwright is required to render Pinterest boards.") from exc
+
+    edge_path = _find_edge()
+    if edge_path is None:
+        raise ValueError("Microsoft Edge was not found for Pinterest board rendering.")
+
+    urls: list[str] = []
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            executable_path=str(edge_path),
+            headless=True,
+            args=["--disable-gpu", "--no-sandbox"],
+        )
+        page = browser.new_page(user_agent=USER_AGENT, viewport={"width": 1440, "height": 1600})
+        page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+        page.wait_for_timeout(4000)
+        for _ in range(12):
+            urls.extend(page.eval_on_selector_all(
+                "img",
+                "(imgs) => imgs.map((img) => img.currentSrc || img.src).filter(Boolean)",
+            ))
+            if len(set(urls)) >= limit:
+                break
+            page.mouse.wheel(0, 1800)
+            page.wait_for_timeout(1200)
+        browser.close()
+
+    return _normalize_pinimg_urls(urls)[:limit]
+
+
 def resolve_image_url(url: str) -> str:
     validate_url(url)
     path_suffix = Path(urlparse(url).path).suffix.lower()
@@ -88,6 +150,45 @@ def image_candidates(url: str) -> list[str]:
         if candidate and candidate not in unique:
             unique.append(candidate)
     return unique
+
+
+def extract_pinterest_image_urls(html: str) -> list[str]:
+    normalized = (
+        html.replace("\\/", "/")
+        .replace("\\u002F", "/")
+        .replace("\\u003D", "=")
+        .replace("\\u0026", "&")
+    )
+    matches = re.findall(r"https?://i\.pinimg\.com/[^\\\"'<> )]+", normalized)
+    return _normalize_pinimg_urls(matches)
+
+
+def _normalize_pinimg_urls(urls: list[str]) -> list[str]:
+    unique: list[str] = []
+    for url in urls:
+        cleaned = unquote(url).replace("\\u002F", "/").split("?")[0]
+        if "i.pinimg.com" not in cleaned:
+            continue
+        if "/videos/" in cleaned or cleaned.endswith(".svg"):
+            continue
+        if Path(urlparse(cleaned).path).suffix.lower() not in IMAGE_EXTENSIONS:
+            continue
+        for candidate in image_candidates(cleaned):
+            if candidate not in unique:
+                unique.append(candidate)
+    return unique
+
+
+def _find_edge() -> Path | None:
+    candidates = [
+        Path("C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"),
+        Path("C:/Program Files/Microsoft/Edge/Application/msedge.exe"),
+    ]
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+    path = shutil.which("msedge.exe")
+    return Path(path) if path else None
 
 
 def _pinterest_original_url(url: str) -> str | None:

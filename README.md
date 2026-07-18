@@ -172,3 +172,5 @@ Use o botao `Downloads` para salvar o wallpaper final combinado na pasta `Downlo
 Use `Pasta/lote` para selecionar varias imagens ou uma pasta de imagens. O botao `Salvar lote` gera upscale/adaptacao para todos os monitores selecionados e salva as variacoes em `Downloads\WallShift Studio\...`.
 
 O modelo padrao de upscale e `realesr-animevideov3`, usando tile fixo para evitar saidas em mosaico em algumas GPUs.
+
+Cole uma URL de board/pasta publica do Pinterest e use `Board Pinterest` para baixar as imagens visiveis. O export salva em `Downloads\WallShift Studio\nome-do-board\Monitor 1\contain`, `cover`, `stretch`, repetindo para cada monitor detectado.

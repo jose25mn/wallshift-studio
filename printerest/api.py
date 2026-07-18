@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from PIL import Image, ImageOps
 
 from .config import AppConfig, MonitorProfile, load_config
-from .downloader import download_wallpaper
+from .downloader import download_pinterest_board, download_wallpaper
 from .image_tools import fit_to_profile, prepare_working_image, save_image
 from .monitors import DisplayMonitor, detect_monitors, virtual_bounds
 from .wallpaper import apply_wallpaper
@@ -56,6 +56,13 @@ class BatchRenderRequest(BaseModel):
     source_paths: list[str]
     targets: list[TargetRequest]
     rotation: int = 0
+    folder_name: str | None = None
+
+
+class PinterestBoardRequest(BaseModel):
+    url: str
+    rotation: int = 0
+    limit: int = 100
     folder_name: str | None = None
 
 
@@ -262,6 +269,76 @@ def batch_render_to_downloads(request: BatchRenderRequest) -> dict[str, object]:
         )
 
     return {"saved": True, "folder": str(batch_dir), "count": len(results), "results": results}
+
+
+@app.post("/api/pinterest-board-export")
+def pinterest_board_export(request: PinterestBoardRequest) -> dict[str, object]:
+    monitors = detect_monitors()
+    if not monitors:
+        raise ValueError("No monitors detected.")
+
+    board_name = request.folder_name or _safe_stem(Path(request.url.rstrip("/")).name or "pinterest-board")
+    board_download_dir = DOWNLOAD_DIR / "boards" / board_name
+    sources = download_pinterest_board(request.url, board_download_dir, limit=request.limit)
+    export = export_sources_all_monitor_modes(
+        sources=sources,
+        monitors=monitors,
+        rotation=request.rotation,
+        folder_name=board_name,
+    )
+    return {"downloaded": len(sources), **export}
+
+
+def export_sources_all_monitor_modes(
+    sources: list[Path],
+    monitors: list[DisplayMonitor],
+    rotation: int,
+    folder_name: str,
+) -> dict[str, object]:
+    config = load_config(CONFIG_PATH)
+    rotation = _rotation(rotation)
+    batch_dir = _dedupe_dir(Path.home() / "Downloads" / "WallShift Studio" / _safe_stem(folder_name))
+    batch_dir.mkdir(parents=True, exist_ok=True)
+    fits = ["contain", "cover", "stretch"]
+    results: list[dict[str, object]] = []
+
+    for source_path in sources:
+        with Image.open(source_path) as original:
+            original_image = ImageOps.exif_transpose(original).convert("RGB")
+            prepared_path = prepare_source_image(source_path, original_image, rotation)
+            with Image.open(prepared_path) as prepared_original:
+                prepared_image = ImageOps.exif_transpose(prepared_original).convert("RGB")
+
+            working_path = prepare_working_image(prepared_path, prepared_image.size, config, OUTPUT_DIR)
+            with Image.open(working_path) as working_original:
+                working_image = ImageOps.exif_transpose(working_original).convert("RGB")
+
+            for monitor in monitors:
+                for fit in fits:
+                    profile = MonitorProfile(
+                        name=_safe_monitor_name(monitor),
+                        width=monitor.width,
+                        height=monitor.height,
+                        fit=fit,
+                    )
+                    monitor_image = fit_to_profile(working_image, profile, config)
+                    monitor_folder = batch_dir / monitor.name / fit
+                    monitor_folder.mkdir(parents=True, exist_ok=True)
+                    destination = _dedupe(
+                        monitor_folder
+                        / f"{prepared_path.stem}-{fit}-{monitor.width}x{monitor.height}.jpg"
+                    )
+                    save_image(monitor_image, destination, config)
+                    results.append(
+                        {
+                            "source": str(source_path),
+                            "monitor": monitor.name,
+                            "fit": fit,
+                            "path": str(destination),
+                        }
+                    )
+
+    return {"saved": True, "folder": str(batch_dir), "count": len(sources), "results": results}
 
 
 def _asset_response(path: Path) -> dict[str, object]:

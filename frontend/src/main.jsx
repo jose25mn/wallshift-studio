@@ -32,6 +32,7 @@ function App() {
   const [source, setSource] = useState(null);
   const [batchSources, setBatchSources] = useState([]);
   const [batchResult, setBatchResult] = useState(null);
+  const [boardResult, setBoardResult] = useState(null);
   const [rotation, setRotation] = useState(0);
   const [url, setUrl] = useState("");
   const [rendered, setRendered] = useState(null);
@@ -208,6 +209,22 @@ function App() {
     });
   }
 
+  async function exportPinterestBoard() {
+    if (!url.trim()) return;
+    await run("Baixando pasta do Pinterest", async () => {
+      const response = await apiFetch("/api/pinterest-board-export", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          url: url.trim(),
+          rotation,
+          limit: 100,
+        }),
+      });
+      setBoardResult(await response.json());
+    });
+  }
+
   async function run(label, action) {
     setBusy(label);
     setError("");
@@ -287,6 +304,10 @@ function App() {
               <Download size={18} />
             </button>
           </div>
+          <button className="file-button secondary-file-button" onClick={exportPinterestBoard}>
+            <FolderDown size={18} />
+            <span>Board Pinterest</span>
+          </button>
           {source && <p className="source-name">{source.name}</p>}
           {source && (
             <div className="source-preview">
@@ -345,6 +366,15 @@ function App() {
                 <span>Salvar lote</span>
               </button>
               {batchResult && <p>Salvo em {batchResult.folder}</p>}
+            </div>
+          )}
+          {boardResult && (
+            <div className="batch-box">
+              <div>
+                <strong>{boardResult.downloaded}</strong>
+                <span> imagem(ns) exportadas do Pinterest</span>
+              </div>
+              <p>{boardResult.folder}</p>
             </div>
           )}
         </section>
