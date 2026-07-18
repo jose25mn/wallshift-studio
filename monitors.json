@@ -17,7 +17,9 @@
   "quality": 95,
   "enhance": "art",
   "upscaler": "realesrgan",
-  "upscaler_model": "realesrgan-x4plus-anime",
+  "upscaler_model": "realesr-animevideov3",
   "upscaler_scale": 4,
+  "upscaler_tile": 256,
+  "upscaler_threads": "1:1:1",
   "upscaler_exe": "tools/realesrgan/realesrgan-ncnn-vulkan.exe"
 }

@@ -71,6 +71,12 @@ def upscale_with_realesrgan(
         config.upscaler_model,
         "-s",
         str(scale),
+        "-t",
+        str(config.upscaler_tile),
+        "-j",
+        config.upscaler_threads,
+        "-f",
+        "png",
     ]
     completed = subprocess.run(command, capture_output=True, text=True, check=False)
     if completed.returncode != 0:

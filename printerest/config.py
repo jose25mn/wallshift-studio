@@ -27,8 +27,10 @@ class AppConfig:
     quality: int = 95
     enhance: EnhanceMode = "art"
     upscaler: UpscalerMode = "realesrgan"
-    upscaler_model: str = "realesrgan-x4plus-anime"
+    upscaler_model: str = "realesr-animevideov3"
     upscaler_scale: int = 4
+    upscaler_tile: int = 256
+    upscaler_threads: str = "1:1:1"
     upscaler_exe: str = "tools/realesrgan/realesrgan-ncnn-vulkan.exe"
 
 
@@ -41,8 +43,10 @@ DEFAULT_CONFIG = AppConfig(
     quality=95,
     enhance="art",
     upscaler="realesrgan",
-    upscaler_model="realesrgan-x4plus-anime",
+    upscaler_model="realesr-animevideov3",
     upscaler_scale=4,
+    upscaler_tile=256,
+    upscaler_threads="1:1:1",
     upscaler_exe="tools/realesrgan/realesrgan-ncnn-vulkan.exe",
 )
 
@@ -67,6 +71,8 @@ def write_default_config(path: Path) -> None:
         "upscaler": DEFAULT_CONFIG.upscaler,
         "upscaler_model": DEFAULT_CONFIG.upscaler_model,
         "upscaler_scale": DEFAULT_CONFIG.upscaler_scale,
+        "upscaler_tile": DEFAULT_CONFIG.upscaler_tile,
+        "upscaler_threads": DEFAULT_CONFIG.upscaler_threads,
         "upscaler_exe": DEFAULT_CONFIG.upscaler_exe,
     }
     path.write_text(json.dumps(data, indent=2), encoding="utf-8")
@@ -109,14 +115,20 @@ def load_config(path: Path) -> AppConfig:
     if upscaler_scale not in {2, 3, 4}:
         raise ValueError("upscaler_scale must be 2, 3, or 4.")
 
+    upscaler_tile = int(raw.get("upscaler_tile", 256))
+    if upscaler_tile != 0 and upscaler_tile < 32:
+        raise ValueError("upscaler_tile must be 0 or at least 32.")
+
     return AppConfig(
         profiles=profiles,
         output_format=output_format,  # type: ignore[arg-type]
         quality=quality,
         enhance=enhance,  # type: ignore[arg-type]
         upscaler=upscaler,  # type: ignore[arg-type]
-        upscaler_model=str(raw.get("upscaler_model", "realesrgan-x4plus-anime")),
+        upscaler_model=str(raw.get("upscaler_model", "realesr-animevideov3")),
         upscaler_scale=upscaler_scale,
+        upscaler_tile=upscaler_tile,
+        upscaler_threads=str(raw.get("upscaler_threads", "1:1:1")),
         upscaler_exe=str(raw.get("upscaler_exe", "tools/realesrgan/realesrgan-ncnn-vulkan.exe")),
     )
 

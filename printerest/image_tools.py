@@ -101,7 +101,13 @@ def prepare_working_image(
 
     cache_dir = output_dir / "upscaled"
     cache_dir.mkdir(parents=True, exist_ok=True)
-    destination = cache_dir / f"{input_path.stem}-realesrgan-x{config.upscaler_scale}.png"
+    destination = (
+        cache_dir
+        / (
+            f"{input_path.stem}-{_safe_cache_part(config.upscaler_model)}"
+            f"-x{config.upscaler_scale}-tile{config.upscaler_tile}.png"
+        )
+    )
     if destination.exists():
         return destination
 
@@ -125,3 +131,7 @@ def save_image(image: Image.Image, destination: Path, config: AppConfig) -> None
 def _output_name(input_path: Path, profile: MonitorProfile, output_format: str) -> str:
     suffix = ".jpg" if output_format == "jpg" else ".png"
     return f"{input_path.stem}-{profile.name}-{profile.width}x{profile.height}{suffix}"
+
+
+def _safe_cache_part(value: str) -> str:
+    return "".join(char if char.isalnum() or char in "._-" else "-" for char in value)
