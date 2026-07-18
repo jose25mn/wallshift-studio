@@ -1,0 +1,127 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from dataclasses import dataclass
+
+from PIL import Image, ImageEnhance, ImageFilter, ImageOps
+
+from .config import AppConfig, MonitorProfile
+from .upscaler import upscale_with_realesrgan
+
+
+INPUT_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tiff"}
+
+
+@dataclass(frozen=True)
+class ConversionResult:
+    path: Path
+    source_size: tuple[int, int]
+    working_size: tuple[int, int]
+    output_size: tuple[int, int]
+    profile: MonitorProfile
+    upscaled: bool
+
+
+def convert_image(input_path: Path, config: AppConfig, output_dir: Path) -> list[ConversionResult]:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    results: list[ConversionResult] = []
+
+    with Image.open(input_path) as original:
+        image = ImageOps.exif_transpose(original).convert("RGB")
+        working_path = prepare_working_image(input_path, image.size, config, output_dir)
+        with Image.open(working_path) as working_original:
+            working_image = ImageOps.exif_transpose(working_original).convert("RGB")
+
+        for profile in config.profiles:
+            converted = fit_to_profile(working_image, profile, config)
+            destination = output_dir / _output_name(input_path, profile, config.output_format)
+            save_image(converted, destination, config)
+            results.append(
+                ConversionResult(
+                    path=destination,
+                    source_size=image.size,
+                    working_size=working_image.size,
+                    output_size=converted.size,
+                    profile=profile,
+                    upscaled=working_path != input_path,
+                )
+            )
+
+    return results
+
+
+def batch_convert(input_dir: Path, config: AppConfig, output_dir: Path) -> list[ConversionResult]:
+    results: list[ConversionResult] = []
+    for input_path in sorted(input_dir.rglob("*")):
+        if input_path.is_file() and input_path.suffix.lower() in INPUT_EXTENSIONS:
+            results.extend(convert_image(input_path, config, output_dir))
+    return results
+
+
+def fit_to_profile(image: Image.Image, profile: MonitorProfile, config: AppConfig) -> Image.Image:
+    target = (profile.width, profile.height)
+
+    if profile.fit == "stretch":
+        return enhance_image(image.resize(target, Image.Resampling.LANCZOS), config)
+
+    if profile.fit == "contain":
+        background = ImageOps.fit(image, target, Image.Resampling.LANCZOS)
+        background = background.filter(ImageFilter.GaussianBlur(radius=36))
+        foreground = ImageOps.contain(image, target, Image.Resampling.LANCZOS)
+        foreground = enhance_image(foreground, config)
+        x = (profile.width - foreground.width) // 2
+        y = (profile.height - foreground.height) // 2
+        background.paste(foreground, (x, y))
+        return enhance_image(background, config)
+
+    return enhance_image(
+        ImageOps.fit(image, target, Image.Resampling.LANCZOS, centering=(0.5, 0.5)),
+        config,
+    )
+
+
+def enhance_image(image: Image.Image, config: AppConfig) -> Image.Image:
+    if config.enhance == "none":
+        return image
+
+    sharpened = image.filter(ImageFilter.UnsharpMask(radius=1.2, percent=120, threshold=3))
+    contrasted = ImageEnhance.Contrast(sharpened).enhance(1.06)
+    return ImageEnhance.Sharpness(contrasted).enhance(1.08)
+
+
+def prepare_working_image(
+    input_path: Path,
+    source_size: tuple[int, int],
+    config: AppConfig,
+    output_dir: Path,
+) -> Path:
+    if config.upscaler == "none":
+        return input_path
+
+    cache_dir = output_dir / "upscaled"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    destination = cache_dir / f"{input_path.stem}-realesrgan-x{config.upscaler_scale}.png"
+    if destination.exists():
+        return destination
+
+    return upscale_with_realesrgan(input_path, destination, source_size, config)
+
+
+def save_image(image: Image.Image, destination: Path, config: AppConfig) -> None:
+    if config.output_format == "png":
+        image.save(destination, format="PNG", optimize=True)
+        return
+
+    image.save(
+        destination,
+        format="JPEG",
+        quality=config.quality,
+        optimize=True,
+        progressive=True,
+    )
+
+
+def _output_name(input_path: Path, profile: MonitorProfile, output_format: str) -> str:
+    suffix = ".jpg" if output_format == "jpg" else ".png"
+    return f"{input_path.stem}-{profile.name}-{profile.width}x{profile.height}{suffix}"

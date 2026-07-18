@@ -1,0 +1,415 @@
+import React, { useEffect, useMemo, useState } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  Download,
+  FolderDown,
+  ImageUp,
+  Monitor,
+  Paintbrush,
+  RefreshCw,
+  RotateCcw,
+  RotateCw,
+  Sparkles,
+  Upload,
+  Wallpaper,
+} from "lucide-react";
+import "./styles.css";
+
+const API =
+  window.location.port === "5173"
+    ? "http://127.0.0.1:8765"
+    : window.location.origin;
+
+function App() {
+  const [status, setStatus] = useState(null);
+  const [monitors, setMonitors] = useState([]);
+  const [fits, setFits] = useState({});
+  const [selectedMonitors, setSelectedMonitors] = useState({});
+  const [source, setSource] = useState(null);
+  const [rotation, setRotation] = useState(0);
+  const [url, setUrl] = useState("");
+  const [rendered, setRendered] = useState(null);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    refresh();
+  }, []);
+
+  const targetPayload = useMemo(
+    () =>
+      monitors
+        .filter((monitor) => selectedMonitors[monitor.id])
+        .map((monitor) => ({
+          monitor_id: monitor.id,
+          fit: fits[monitor.id] || "contain",
+        })),
+    [monitors, fits, selectedMonitors],
+  );
+
+  const selectedCount = targetPayload.length;
+
+  async function refresh() {
+    await run("Atualizando monitores", async () => {
+      const [statusResponse, monitorResponse] = await Promise.all([
+        apiFetch("/api/status"),
+        apiFetch("/api/monitors"),
+      ]);
+      const nextStatus = await statusResponse.json();
+      const nextMonitors = await monitorResponse.json();
+      setStatus(nextStatus);
+      setMonitors(nextMonitors);
+      setFits((current) => {
+        const next = { ...current };
+        for (const monitor of nextMonitors) {
+          next[monitor.id] = next[monitor.id] || "contain";
+        }
+        return next;
+      });
+      setSelectedMonitors((current) => {
+        const next = { ...current };
+        for (const monitor of nextMonitors) {
+          next[monitor.id] = next[monitor.id] ?? true;
+        }
+        return next;
+      });
+    });
+  }
+
+  async function uploadFile(event) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    await run("Enviando imagem", async () => {
+      const form = new FormData();
+      form.append("file", file);
+      const response = await apiFetch("/api/upload", {
+        method: "POST",
+        body: form,
+      });
+      setSource(await response.json());
+      setRotation(0);
+      setRendered(null);
+    });
+  }
+
+  async function downloadUrl() {
+    if (!url.trim()) return;
+    await run("Baixando imagem", async () => {
+      const response = await apiFetch("/api/download", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: url.trim() }),
+      });
+      setSource(await response.json());
+      setRotation(0);
+      setRendered(null);
+    });
+  }
+
+  async function renderWallpaper(shouldApply = false) {
+    if (!source) return;
+    if (selectedCount === 0) {
+      setError("Selecione pelo menos um monitor.");
+      return;
+    }
+    await run(shouldApply ? "Gerando e aplicando" : "Gerando wallpaper", async () => {
+      const response = await apiFetch("/api/render", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          source_path: source.path,
+          targets: targetPayload,
+          rotation,
+          apply: shouldApply,
+        }),
+      });
+      setRendered(await response.json());
+    });
+  }
+
+  async function applyWallpaper() {
+    if (!rendered?.combined?.path) return;
+    await run("Aplicando wallpaper", async () => {
+      await apiFetch("/api/apply", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: rendered.combined.path }),
+      });
+    });
+  }
+
+  async function saveToDownloads() {
+    if (!rendered?.combined?.path) return;
+    await run("Salvando em Downloads", async () => {
+      const response = await apiFetch("/api/save-downloads", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: rendered.combined.path }),
+      });
+      const saved = await response.json();
+      setRendered((current) => ({ ...current, saved }));
+    });
+  }
+
+  async function run(label, action) {
+    setBusy(label);
+    setError("");
+    try {
+      await action();
+    } catch (err) {
+      setError(err.message || String(err));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  function selectAllMonitors(selected) {
+    setSelectedMonitors(
+      Object.fromEntries(monitors.map((monitor) => [monitor.id, selected])),
+    );
+  }
+
+  function selectPrimaryMonitor() {
+    setSelectedMonitors(
+      Object.fromEntries(monitors.map((monitor) => [monitor.id, monitor.primary])),
+    );
+  }
+
+  return (
+    <main className="app-shell">
+      <aside className="sidebar">
+        <div className="brand">
+          <Sparkles size={21} />
+          <div>
+            <h1>Wallpaper Forge</h1>
+            <p>Upscale e wallpaper por monitor</p>
+          </div>
+        </div>
+
+        <section className="panel">
+          <div className="panel-title">
+            <ImageUp size={17} />
+            <span>Imagem</span>
+          </div>
+          <label className="file-button">
+            <Upload size={18} />
+            <span>Enviar arquivo</span>
+            <input type="file" accept="image/*" onChange={uploadFile} />
+          </label>
+          <div className="url-row">
+            <input
+              value={url}
+              onChange={(event) => setUrl(event.target.value)}
+              placeholder="https://..."
+            />
+            <button className="icon-button" onClick={downloadUrl} title="Baixar URL">
+              <Download size={18} />
+            </button>
+          </div>
+          {source && <p className="source-name">{source.name}</p>}
+          {source && (
+            <div className="source-preview">
+              <img
+                src={`${API}${source.url}`}
+                alt="Imagem selecionada"
+                style={{ transform: `rotate(${rotation}deg)` }}
+              />
+            </div>
+          )}
+          {source && (
+            <div className="rotation-tools">
+              <button
+                className="ghost-button"
+                onClick={() => setRotation((current) => (current + 270) % 360)}
+                title="Girar para esquerda"
+              >
+                <RotateCcw size={18} />
+              </button>
+              <button
+                className="ghost-button"
+                onClick={() => setRotation((current) => (current + 180) % 360)}
+                title="Girar 180 graus"
+              >
+                <span>180</span>
+              </button>
+              <button
+                className="ghost-button"
+                onClick={() => setRotation((current) => (current + 90) % 360)}
+                title="Girar para direita"
+              >
+                <RotateCw size={18} />
+              </button>
+              <span>{rotation} graus</span>
+            </div>
+          )}
+        </section>
+
+        <section className="panel">
+          <div className="panel-title">
+            <Paintbrush size={17} />
+            <span>Motor</span>
+          </div>
+          <dl className="spec-list">
+            <div>
+              <dt>Upscaler</dt>
+              <dd>{status?.upscaler || "-"}</dd>
+            </div>
+            <div>
+              <dt>Modelo</dt>
+              <dd>{status?.upscaler_model || "-"}</dd>
+            </div>
+          </dl>
+        </section>
+      </aside>
+
+      <section className="workspace">
+        <header className="toolbar">
+          <div>
+            <h2>Monitores detectados</h2>
+            <p>
+              {selectedCount} de {monitors.length} tela(s) selecionada(s) · API {API}
+            </p>
+          </div>
+          <div className="actions">
+            <button className="ghost-button" onClick={() => selectAllMonitors(true)} disabled={Boolean(busy)}>
+              <span>Todos</span>
+            </button>
+            <button className="ghost-button" onClick={selectPrimaryMonitor} disabled={Boolean(busy)}>
+              <span>Principal</span>
+            </button>
+            <button className="ghost-button" onClick={() => selectAllMonitors(false)} disabled={Boolean(busy)}>
+              <span>Nenhum</span>
+            </button>
+            <button className="ghost-button" onClick={refresh} disabled={Boolean(busy)}>
+              <RefreshCw size={18} />
+              <span>Atualizar</span>
+            </button>
+            <button
+              className="primary-button"
+              onClick={() => renderWallpaper(false)}
+              disabled={!source || selectedCount === 0 || Boolean(busy)}
+            >
+              <Sparkles size={18} />
+              <span>Gerar</span>
+            </button>
+            <button
+              className="danger-button"
+              onClick={() => renderWallpaper(true)}
+              disabled={!source || selectedCount === 0 || Boolean(busy)}
+            >
+              <Wallpaper size={18} />
+              <span>Gerar e aplicar</span>
+            </button>
+          </div>
+        </header>
+
+        {busy && <div className="status-line">{busy}...</div>}
+        {error && <div className="error-line">{error}</div>}
+
+        <div className="monitor-grid">
+          {monitors.map((monitor) => (
+            <article
+              className={`monitor-card ${selectedMonitors[monitor.id] ? "" : "disabled-card"}`}
+              key={monitor.id}
+            >
+              <div className="monitor-head">
+                <Monitor size={19} />
+                <div>
+                  <h3>{monitor.name}</h3>
+                  <p>
+                    {monitor.width}x{monitor.height}
+                    {monitor.primary ? " · principal" : ""}
+                  </p>
+                </div>
+              </div>
+              <label className="monitor-toggle">
+                <input
+                  type="checkbox"
+                  checked={Boolean(selectedMonitors[monitor.id])}
+                  onChange={(event) =>
+                    setSelectedMonitors((current) => ({
+                      ...current,
+                      [monitor.id]: event.target.checked,
+                    }))
+                  }
+                />
+                <span>Usar neste monitor</span>
+              </label>
+              <div className="display-ratio" style={{ aspectRatio: `${monitor.width}/${monitor.height}` }}>
+                <span>{monitor.id}</span>
+              </div>
+              <div className="segmented">
+                {["contain", "cover", "stretch"].map((fit) => (
+                  <button
+                    key={fit}
+                    className={fits[monitor.id] === fit ? "active" : ""}
+                    onClick={() => setFits((current) => ({ ...current, [monitor.id]: fit }))}
+                  >
+                    {fit}
+                  </button>
+                ))}
+              </div>
+            </article>
+          ))}
+        </div>
+
+        {rendered && (
+          <section className="result-area">
+            <div className="result-header">
+              <div>
+                <h2>Wallpaper pronto</h2>
+                <p>
+                  {rendered.upscaled ? "Com upscale neural" : "Sem upscale neural"} ·{" "}
+                  {rendered.virtual_size?.join("x")} · rotacao {rendered.rotation} graus
+                </p>
+              </div>
+              <button className="primary-button" onClick={applyWallpaper} disabled={Boolean(busy)}>
+                <Wallpaper size={18} />
+                <span>Aplicar</span>
+              </button>
+              <button className="ghost-button" onClick={saveToDownloads} disabled={Boolean(busy)}>
+                <FolderDown size={18} />
+                <span>Downloads</span>
+              </button>
+            </div>
+            <img className="preview" src={`${API}${rendered.combined.url}`} alt="Wallpaper combinado" />
+            <div className="result-list">
+              {rendered.saved && <span className="saved-pill">Salvo: {rendered.saved.name}</span>}
+              {rendered.generated.map((item) => (
+                <a key={item.path} href={`${API}${item.url}`} target="_blank" rel="noreferrer">
+                  {item.monitor_name} · {item.size.join("x")}
+                </a>
+              ))}
+            </div>
+          </section>
+        )}
+      </section>
+    </main>
+  );
+}
+
+async function apiFetch(path, options) {
+  let response;
+  try {
+    response = await fetch(`${API}${path}`, options);
+  } catch (err) {
+    throw new Error(
+      `Nao consegui falar com a API em ${API}. Abra pelo start-web.bat ou use http://127.0.0.1:8765.`,
+    );
+  }
+
+  if (!response.ok) {
+    let detail = "";
+    try {
+      const body = await response.clone().json();
+      detail = body.detail || body.message || JSON.stringify(body);
+    } catch {
+      detail = await response.text();
+    }
+    throw new Error(`API ${response.status}: ${detail || response.statusText}`);
+  }
+  return response;
+}
+
+createRoot(document.getElementById("root")).render(<App />);

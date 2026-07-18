@@ -1,0 +1,260 @@
+from __future__ import annotations
+
+import shutil
+from dataclasses import asdict
+from pathlib import Path
+from typing import Annotated
+
+from fastapi import FastAPI, File, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+from PIL import Image, ImageOps
+
+from .config import AppConfig, MonitorProfile, load_config
+from .downloader import download_wallpaper
+from .image_tools import fit_to_profile, prepare_working_image, save_image
+from .monitors import DisplayMonitor, detect_monitors, virtual_bounds
+from .wallpaper import apply_wallpaper
+
+
+ROOT = Path.cwd()
+FRONTEND_DIST = ROOT / "frontend" / "dist"
+UPLOAD_DIR = ROOT / "uploads"
+DOWNLOAD_DIR = ROOT / "downloads"
+OUTPUT_DIR = ROOT / "output"
+CONFIG_PATH = ROOT / "monitors.json"
+
+
+class UrlRequest(BaseModel):
+    url: str
+
+
+class TargetRequest(BaseModel):
+    monitor_id: str
+    fit: str = "contain"
+
+
+class RenderRequest(BaseModel):
+    source_path: str
+    targets: list[TargetRequest]
+    rotation: int = 0
+    apply: bool = False
+
+
+class ApplyRequest(BaseModel):
+    path: str
+
+
+class SaveDownloadsRequest(BaseModel):
+    path: str
+
+
+app = FastAPI(title="Wallpaper Forge Local API")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+for folder in (UPLOAD_DIR, DOWNLOAD_DIR, OUTPUT_DIR):
+    folder.mkdir(parents=True, exist_ok=True)
+
+app.mount("/files/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
+app.mount("/files/downloads", StaticFiles(directory=DOWNLOAD_DIR), name="downloads")
+app.mount("/files/output", StaticFiles(directory=OUTPUT_DIR), name="output")
+
+
+@app.get("/api/status")
+def status() -> dict[str, object]:
+    config = load_config(CONFIG_PATH)
+    return {
+        "upscaler": config.upscaler,
+        "upscaler_model": config.upscaler_model,
+        "upscaler_exe": config.upscaler_exe,
+        "output_dir": str(OUTPUT_DIR),
+    }
+
+
+@app.get("/api/monitors")
+def monitors() -> list[dict[str, object]]:
+    return [asdict(monitor) for monitor in detect_monitors()]
+
+
+@app.post("/api/upload")
+def upload_image(file: Annotated[UploadFile, File()]) -> dict[str, object]:
+    suffix = Path(file.filename or "image.jpg").suffix.lower() or ".jpg"
+    destination = _dedupe(UPLOAD_DIR / f"upload{suffix}")
+    with destination.open("wb") as output:
+        shutil.copyfileobj(file.file, output)
+    return _asset_response(destination)
+
+
+@app.post("/api/download")
+def download_image(request: UrlRequest) -> dict[str, object]:
+    path = download_wallpaper(request.url, DOWNLOAD_DIR)
+    return _asset_response(path)
+
+
+@app.post("/api/render")
+def render_wallpaper(request: RenderRequest) -> dict[str, object]:
+    source_path = _resolve_project_path(request.source_path)
+    rotation = _rotation(request.rotation)
+    monitors = detect_monitors()
+    monitor_map = {monitor.id: monitor for monitor in monitors}
+    targets = request.targets or [
+        TargetRequest(monitor_id=monitor.id, fit="contain") for monitor in monitors
+    ]
+    if not targets:
+        raise ValueError("Select at least one monitor.")
+    config = load_config(CONFIG_PATH)
+
+    with Image.open(source_path) as original:
+        original_image = ImageOps.exif_transpose(original).convert("RGB")
+        prepared_path = prepare_source_image(source_path, original_image, rotation)
+        with Image.open(prepared_path) as prepared_original:
+            prepared_image = ImageOps.exif_transpose(prepared_original).convert("RGB")
+
+        working_path = prepare_working_image(prepared_path, prepared_image.size, config, OUTPUT_DIR)
+        with Image.open(working_path) as working_original:
+            working_image = ImageOps.exif_transpose(working_original).convert("RGB")
+
+        left, top, virtual_width, virtual_height = virtual_bounds(monitors)
+        canvas = Image.new("RGB", (virtual_width, virtual_height), "black")
+        generated: list[dict[str, object]] = []
+
+        for target in targets:
+            if target.monitor_id not in monitor_map:
+                raise ValueError(f"Monitor not found: {target.monitor_id}")
+            monitor = monitor_map[target.monitor_id]
+            profile = MonitorProfile(
+                name=_safe_monitor_name(monitor),
+                width=monitor.width,
+                height=monitor.height,
+                fit=_fit(target.fit),
+            )
+            monitor_image = fit_to_profile(working_image, profile, config)
+            monitor_path = (
+                OUTPUT_DIR
+                / f"{prepared_path.stem}-{profile.name}-{monitor.width}x{monitor.height}.jpg"
+            )
+            save_image(monitor_image, monitor_path, config)
+            canvas.paste(monitor_image, (monitor.left - left, monitor.top - top))
+            generated.append(
+                {
+                    **_asset_response(monitor_path),
+                    "monitor_id": monitor.id,
+                    "monitor_name": monitor.name,
+                    "size": [monitor.width, monitor.height],
+                }
+            )
+
+    combined_path = OUTPUT_DIR / f"{prepared_path.stem}-desktop-spanned-{virtual_width}x{virtual_height}.jpg"
+    canvas.save(combined_path, format="JPEG", quality=config.quality, optimize=True, progressive=True)
+
+    if request.apply:
+        apply_wallpaper(combined_path)
+
+    return {
+        "source": _asset_response(source_path),
+        "prepared": _asset_response(prepared_path),
+        "rotation": rotation,
+        "upscaled": working_path != source_path,
+        "working": _asset_response(working_path),
+        "combined": _asset_response(combined_path),
+        "generated": generated,
+        "virtual_size": [virtual_width, virtual_height],
+        "applied": request.apply,
+    }
+
+
+@app.post("/api/apply")
+def apply_rendered_wallpaper(request: ApplyRequest) -> dict[str, object]:
+    path = _resolve_project_path(request.path)
+    apply_wallpaper(path)
+    return {"applied": True, "path": str(path)}
+
+
+@app.post("/api/save-downloads")
+def save_to_downloads(request: SaveDownloadsRequest) -> dict[str, object]:
+    path = _resolve_project_path(request.path)
+    downloads_dir = Path.home() / "Downloads"
+    downloads_dir.mkdir(parents=True, exist_ok=True)
+    destination = _dedupe(downloads_dir / path.name)
+    shutil.copy2(path, destination)
+    return {
+        "saved": True,
+        "path": str(destination),
+        "name": destination.name,
+    }
+
+
+def _asset_response(path: Path) -> dict[str, object]:
+    resolved = path.resolve()
+    relative = resolved.relative_to(ROOT.resolve())
+    url = "/" + str(relative).replace("\\", "/")
+    if relative.parts[0] in {"uploads", "downloads", "output"}:
+        url = "/files" + url
+    return {
+        "path": str(relative),
+        "url": url,
+        "name": resolved.name,
+    }
+
+
+def _resolve_project_path(path: str) -> Path:
+    resolved = (ROOT / path).resolve()
+    root = ROOT.resolve()
+    if root != resolved and root not in resolved.parents:
+        raise ValueError("Path must stay inside the project folder.")
+    if not resolved.exists():
+        raise FileNotFoundError(f"File not found: {path}")
+    return resolved
+
+
+def _dedupe(path: Path) -> Path:
+    if not path.exists():
+        return path
+    for index in range(2, 10000):
+        candidate = path.with_name(f"{path.stem}-{index}{path.suffix}")
+        if not candidate.exists():
+            return candidate
+    raise FileExistsError(f"Could not create a unique filename for {path}")
+
+
+def _safe_monitor_name(monitor: DisplayMonitor) -> str:
+    return monitor.id.replace("\\", "").replace(".", "").lower() or monitor.name.lower()
+
+
+def _fit(value: str) -> str:
+    if value not in {"cover", "contain", "stretch"}:
+        raise ValueError("fit must be cover, contain, or stretch.")
+    return value
+
+
+def _rotation(value: int) -> int:
+    rotation = value % 360
+    if rotation not in {0, 90, 180, 270}:
+        raise ValueError("rotation must be 0, 90, 180, or 270.")
+    return rotation
+
+
+def prepare_source_image(source_path: Path, image: Image.Image, rotation: int) -> Path:
+    if rotation == 0:
+        return source_path
+
+    rotated_dir = OUTPUT_DIR / "rotated"
+    rotated_dir.mkdir(parents=True, exist_ok=True)
+    destination = rotated_dir / f"{source_path.stem}-rot{rotation}.png"
+    if destination.exists():
+        return destination
+
+    rotated = image.rotate(-rotation, expand=True)
+    rotated.save(destination, format="PNG", optimize=True)
+    return destination
+
+
+if FRONTEND_DIST.exists():
+    app.mount("/", StaticFiles(directory=FRONTEND_DIST, html=True), name="frontend")

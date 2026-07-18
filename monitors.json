@@ -1,0 +1,23 @@
+{
+  "profiles": [
+    {
+      "name": "monitor-4k",
+      "width": 3840,
+      "height": 2160,
+      "fit": "contain"
+    },
+    {
+      "name": "qhd",
+      "width": 2560,
+      "height": 1440,
+      "fit": "contain"
+    }
+  ],
+  "output_format": "jpg",
+  "quality": 95,
+  "enhance": "art",
+  "upscaler": "realesrgan",
+  "upscaler_model": "realesrgan-x4plus-anime",
+  "upscaler_scale": 4,
+  "upscaler_exe": "tools/realesrgan/realesrgan-ncnn-vulkan.exe"
+}
