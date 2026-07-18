@@ -86,6 +86,13 @@ class PinterestBoardPreviewRequest(BaseModel):
     max_scrolls: int = 160
 
 
+class UpscalerSettingsRequest(BaseModel):
+    upscaler: str = "realesrgan"
+    upscaler_model: str = "realesr-animevideov3"
+    upscaler_scale: int = 4
+    upscaler_tile: int = 256
+
+
 app = FastAPI(title="WallShift Studio Local API")
 app.add_middleware(
     CORSMiddleware,
@@ -108,9 +115,11 @@ def status() -> dict[str, object]:
     config = load_config(CONFIG_PATH)
     return {
         "app": "WallShift Studio",
-        "api_version": "2026.07.18-browser-session",
+        "api_version": "2026.07.18-upscaler-controls",
         "upscaler": config.upscaler,
         "upscaler_model": config.upscaler_model,
+        "upscaler_scale": config.upscaler_scale,
+        "upscaler_tile": config.upscaler_tile,
         "upscaler_exe": config.upscaler_exe,
         "pinterest_browser": pinterest_browser_info(),
         "output_dir": str(OUTPUT_DIR),
@@ -120,6 +129,40 @@ def status() -> dict[str, object]:
 @app.get("/api/monitors")
 def monitors() -> list[dict[str, object]]:
     return [asdict(monitor) for monitor in detect_monitors()]
+
+
+@app.post("/api/upscaler-settings")
+def update_upscaler_settings(request: UpscalerSettingsRequest) -> dict[str, object]:
+    config = load_config(CONFIG_PATH)
+    raw = _config_to_dict(config)
+
+    if request.upscaler not in {"none", "realesrgan"}:
+        raise HTTPException(status_code=400, detail="upscaler must be none or realesrgan.")
+    if request.upscaler_model not in {
+        "realesr-animevideov3",
+        "realesrgan-x4plus-anime",
+        "realesrgan-x4plus",
+    }:
+        raise HTTPException(status_code=400, detail="Unsupported Real-ESRGAN model.")
+    if request.upscaler_scale not in {2, 4}:
+        raise HTTPException(status_code=400, detail="scale must be 2 or 4.")
+    if request.upscaler_tile not in {0, 256, 512}:
+        raise HTTPException(status_code=400, detail="tile must be 0, 256, or 512.")
+
+    raw["upscaler"] = request.upscaler
+    raw["upscaler_model"] = request.upscaler_model
+    raw["upscaler_scale"] = request.upscaler_scale
+    raw["upscaler_tile"] = request.upscaler_tile
+    CONFIG_PATH.write_text(_json_dumps(raw), encoding="utf-8")
+
+    updated = load_config(CONFIG_PATH)
+    return {
+        "saved": True,
+        "upscaler": updated.upscaler,
+        "upscaler_model": updated.upscaler_model,
+        "upscaler_scale": updated.upscaler_scale,
+        "upscaler_tile": updated.upscaler_tile,
+    }
 
 
 @app.post("/api/upload")
@@ -502,6 +545,27 @@ def _rotation(value: int) -> int:
     if rotation not in {0, 90, 180, 270}:
         raise ValueError("rotation must be 0, 90, 180, or 270.")
     return rotation
+
+
+def _config_to_dict(config: AppConfig) -> dict[str, object]:
+    return {
+        "profiles": [asdict(profile) for profile in config.profiles],
+        "output_format": config.output_format,
+        "quality": config.quality,
+        "enhance": config.enhance,
+        "upscaler": config.upscaler,
+        "upscaler_model": config.upscaler_model,
+        "upscaler_scale": config.upscaler_scale,
+        "upscaler_tile": config.upscaler_tile,
+        "upscaler_threads": config.upscaler_threads,
+        "upscaler_exe": config.upscaler_exe,
+    }
+
+
+def _json_dumps(value: dict[str, object]) -> str:
+    import json
+
+    return json.dumps(value, indent=2) + "\n"
 
 
 def prepare_source_image(source_path: Path, image: Image.Image, rotation: int) -> Path:

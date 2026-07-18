@@ -23,6 +23,11 @@ const API =
   window.location.port === "5173"
     ? "http://127.0.0.1:8765"
     : window.location.origin;
+const UPSCALER_MODELS = [
+  { value: "realesr-animevideov3", label: "animevideov3" },
+  { value: "realesrgan-x4plus-anime", label: "x4plus anime" },
+  { value: "realesrgan-x4plus", label: "x4plus geral" },
+];
 
 function App() {
   const [status, setStatus] = useState(null);
@@ -41,6 +46,12 @@ function App() {
   const [error, setError] = useState("");
   const [darkMode, setDarkMode] = useState(() => localStorage.getItem("theme") === "dark");
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [upscalerSettings, setUpscalerSettings] = useState({
+    upscaler: "realesrgan",
+    upscaler_model: "realesr-animevideov3",
+    upscaler_scale: 4,
+    upscaler_tile: 256,
+  });
 
   useEffect(() => {
     refresh();
@@ -73,6 +84,12 @@ function App() {
       const nextStatus = await statusResponse.json();
       const nextMonitors = await monitorResponse.json();
       setStatus(nextStatus);
+      setUpscalerSettings({
+        upscaler: nextStatus.upscaler || "realesrgan",
+        upscaler_model: nextStatus.upscaler_model || "realesr-animevideov3",
+        upscaler_scale: nextStatus.upscaler_scale || 4,
+        upscaler_tile: nextStatus.upscaler_tile ?? 256,
+      });
       setMonitors(nextMonitors);
       setFits((current) => {
         const next = { ...current };
@@ -262,6 +279,18 @@ function App() {
     });
   }
 
+  async function saveUpscalerSettings() {
+    await run("Salvando motor", async () => {
+      const response = await apiFetch("/api/upscaler-settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(upscalerSettings),
+      });
+      const body = await response.json();
+      setStatus((current) => ({ ...current, ...body }));
+    });
+  }
+
   async function run(label, action) {
     setBusy(label);
     setError("");
@@ -441,6 +470,76 @@ function App() {
             <Paintbrush size={17} />
             <span>Motor</span>
           </div>
+          <div className="settings-grid">
+            <label>
+              <span>Upscaler</span>
+              <select
+                value={upscalerSettings.upscaler}
+                onChange={(event) =>
+                  setUpscalerSettings((current) => ({
+                    ...current,
+                    upscaler: event.target.value,
+                  }))
+                }
+              >
+                <option value="realesrgan">Real-ESRGAN</option>
+                <option value="none">Desligado</option>
+              </select>
+            </label>
+            <label>
+              <span>Modelo</span>
+              <select
+                value={upscalerSettings.upscaler_model}
+                onChange={(event) =>
+                  setUpscalerSettings((current) => ({
+                    ...current,
+                    upscaler_model: event.target.value,
+                  }))
+                }
+              >
+                {UPSCALER_MODELS.map((model) => (
+                  <option key={model.value} value={model.value}>
+                    {model.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <span>Escala</span>
+              <select
+                value={upscalerSettings.upscaler_scale}
+                onChange={(event) =>
+                  setUpscalerSettings((current) => ({
+                    ...current,
+                    upscaler_scale: Number(event.target.value),
+                  }))
+                }
+              >
+                <option value={2}>2x</option>
+                <option value={4}>4x</option>
+              </select>
+            </label>
+            <label>
+              <span>Tile</span>
+              <select
+                value={upscalerSettings.upscaler_tile}
+                onChange={(event) =>
+                  setUpscalerSettings((current) => ({
+                    ...current,
+                    upscaler_tile: Number(event.target.value),
+                  }))
+                }
+              >
+                <option value={256}>256</option>
+                <option value={512}>512</option>
+                <option value={0}>Sem tile</option>
+              </select>
+            </label>
+            <button className="primary-button" onClick={saveUpscalerSettings} disabled={Boolean(busy)}>
+              <Paintbrush size={17} />
+              <span>Salvar motor</span>
+            </button>
+          </div>
           <dl className="spec-list">
             <div>
               <dt>Upscaler</dt>
@@ -449,6 +548,14 @@ function App() {
             <div>
               <dt>Modelo</dt>
               <dd>{status?.upscaler_model || "-"}</dd>
+            </div>
+            <div>
+              <dt>Escala</dt>
+              <dd>{status?.upscaler_scale ? `${status.upscaler_scale}x` : "-"}</dd>
+            </div>
+            <div>
+              <dt>Tile</dt>
+              <dd>{status?.upscaler_tile === 0 ? "sem tile" : status?.upscaler_tile || "-"}</dd>
             </div>
             <div>
               <dt>API</dt>
