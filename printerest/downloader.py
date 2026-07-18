@@ -131,26 +131,11 @@ def extract_pinterest_board_with_browser(
                 context = connected_browser.contexts[0]
                 page = context.new_page()
                 close_browser = connected_browser.close
-            except Exception:
-                PINTEREST_PROFILE_DIR.mkdir(parents=True, exist_ok=True)
-                try:
-                    context = playwright.chromium.launch_persistent_context(
-                        user_data_dir=str(PINTEREST_PROFILE_DIR),
-                        executable_path=str(browser_path),
-                        headless=True,
-                        args=["--disable-gpu"],
-                        user_agent=USER_AGENT,
-                        viewport={"width": 1440, "height": 1800},
-                    )
-                except Exception as exc:
-                    if "ProcessSingleton" in str(exc) or "profile directory" in str(exc):
-                        raise ValueError(
-                            "A sessao do Brave ja esta aberta sem controle remoto. "
-                            "Feche a janela aberta pelo WallShift, clique em Sessao Brave de novo e depois Verificar board."
-                        ) from exc
-                    raise
-                page = context.new_page()
-                close_browser = context.close
+            except Exception as exc:
+                raise ValueError(
+                    f"A sessao do {browser_name} nao esta conectada ao WallShift. "
+                    f"Clique em Sessao {browser_name}, deixe a janela aberta e tente Verificar board de novo."
+                ) from exc
         else:
             browser = playwright.chromium.launch(
                 executable_path=str(browser_path),
