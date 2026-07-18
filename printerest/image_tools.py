@@ -16,6 +16,7 @@ MAX_WORKING_SOURCE_PIXELS = 8_500_000
 FALLBACK_UPSCALER_MODEL = "realesr-animevideov3"
 FALLBACK_UPSCALER_TILE = 256
 FALLBACK_UPSCALER_SCALE = 2
+UPSCALE_CACHE_VERSION = "q2"
 
 
 @dataclass(frozen=True)
@@ -135,7 +136,7 @@ def prepare_working_image(
         cache_dir
         / (
             f"{input_path.stem}-{_safe_cache_part(config.upscaler_model)}"
-            f"-x{config.upscaler_scale}-tile{config.upscaler_tile}.png"
+            f"-x{config.upscaler_scale}-tile{config.upscaler_tile}-{UPSCALE_CACHE_VERSION}.png"
         )
     )
     if destination.exists():
@@ -158,7 +159,7 @@ def prepare_working_image(
         cache_dir
         / (
             f"{input_path.stem}-{_safe_cache_part(fallback_config.upscaler_model)}"
-            f"-x{fallback_config.upscaler_scale}-tile{fallback_config.upscaler_tile}.png"
+            f"-x{fallback_config.upscaler_scale}-tile{fallback_config.upscaler_tile}-{UPSCALE_CACHE_VERSION}.png"
         )
     )
     if fallback_destination.exists() and not is_broken_upscale(fallback_destination):

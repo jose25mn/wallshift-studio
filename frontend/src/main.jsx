@@ -194,12 +194,15 @@ function App() {
   }
 
   async function saveToDownloads() {
-    if (!rendered?.combined?.path) return;
+    if (!rendered?.generated?.length) return;
     await run("Salvando em Downloads", async () => {
-      const response = await apiFetch("/api/save-downloads", {
+      const response = await apiFetch("/api/save-generated-downloads", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: rendered.combined.path }),
+        body: JSON.stringify({
+          paths: rendered.generated.map((item) => item.path),
+          folder_name: rendered.source?.name?.replace(/\.[^.]+$/, "") || "wallpaper",
+        }),
       });
       const saved = await response.json();
       setRendered((current) => ({ ...current, saved }));
@@ -676,12 +679,16 @@ function App() {
               </button>
               <button className="ghost-button" onClick={saveToDownloads} disabled={Boolean(busy)}>
                 <FolderDown size={18} />
-                <span>Downloads</span>
+                <span>Salvar separados</span>
               </button>
             </div>
             <img className="preview" src={`${API}${rendered.combined.url}`} alt="Wallpaper combinado" />
             <div className="result-list">
-              {rendered.saved && <span className="saved-pill">Salvo: {rendered.saved.name}</span>}
+              {rendered.saved && (
+                <span className="saved-pill">
+                  Salvo: {rendered.saved.count || 1} arquivo(s) em Downloads
+                </span>
+              )}
               {rendered.generated.map((item) => (
                 <a key={item.path} href={`${API}${item.url}`} target="_blank" rel="noreferrer">
                   {item.monitor_name} · {item.size.join("x")}

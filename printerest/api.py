@@ -63,6 +63,11 @@ class SaveDownloadsRequest(BaseModel):
     path: str
 
 
+class SaveGeneratedDownloadsRequest(BaseModel):
+    paths: list[str]
+    folder_name: str | None = None
+
+
 class BatchRenderRequest(BaseModel):
     source_paths: list[str]
     targets: list[TargetRequest]
@@ -292,6 +297,30 @@ def save_to_downloads(request: SaveDownloadsRequest) -> dict[str, object]:
         "saved": True,
         "path": str(destination),
         "name": destination.name,
+    }
+
+
+@app.post("/api/save-generated-downloads")
+def save_generated_to_downloads(request: SaveGeneratedDownloadsRequest) -> dict[str, object]:
+    if not request.paths:
+        raise HTTPException(status_code=400, detail="No generated images to save.")
+
+    folder_name = request.folder_name or datetime.now().strftime("wallshift-%Y%m%d-%H%M%S")
+    downloads_dir = _dedupe_dir(Path.home() / "Downloads" / "WallShift Studio" / _safe_stem(folder_name))
+    downloads_dir.mkdir(parents=True, exist_ok=True)
+
+    saved: list[dict[str, str]] = []
+    for raw_path in request.paths:
+        path = _resolve_project_path(raw_path)
+        destination = _dedupe(downloads_dir / path.name)
+        shutil.copy2(path, destination)
+        saved.append({"name": destination.name, "path": str(destination)})
+
+    return {
+        "saved": True,
+        "folder": str(downloads_dir),
+        "count": len(saved),
+        "files": saved,
     }
 
 
