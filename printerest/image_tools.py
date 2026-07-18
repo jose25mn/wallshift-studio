@@ -4,7 +4,7 @@ from pathlib import Path
 
 from dataclasses import dataclass, replace
 
-from PIL import Image, ImageEnhance, ImageFilter, ImageOps
+from PIL import Image, ImageChops, ImageEnhance, ImageFilter, ImageOps, ImageStat
 
 from .config import AppConfig, MonitorProfile
 from .upscaler import upscale_with_realesrgan
@@ -16,7 +16,7 @@ MAX_WORKING_SOURCE_PIXELS = 8_500_000
 FALLBACK_UPSCALER_MODEL = "realesr-animevideov3"
 FALLBACK_UPSCALER_TILE = 256
 FALLBACK_UPSCALER_SCALE = 2
-UPSCALE_CACHE_VERSION = "q2"
+UPSCALE_CACHE_VERSION = "q3"
 
 
 @dataclass(frozen=True)
@@ -140,12 +140,12 @@ def prepare_working_image(
         )
     )
     if destination.exists():
-        if not is_broken_upscale(destination):
+        if not is_broken_upscale(destination, input_path):
             return destination
         destination.unlink(missing_ok=True)
 
     upscaled = upscale_with_realesrgan(input_path, destination, source_size, config)
-    if not is_broken_upscale(upscaled):
+    if not is_broken_upscale(upscaled, input_path):
         return upscaled
 
     upscaled.unlink(missing_ok=True)
@@ -162,12 +162,12 @@ def prepare_working_image(
             f"-x{fallback_config.upscaler_scale}-tile{fallback_config.upscaler_tile}-{UPSCALE_CACHE_VERSION}.png"
         )
     )
-    if fallback_destination.exists() and not is_broken_upscale(fallback_destination):
+    if fallback_destination.exists() and not is_broken_upscale(fallback_destination, input_path):
         return fallback_destination
     fallback_destination.unlink(missing_ok=True)
 
     fallback = upscale_with_realesrgan(input_path, fallback_destination, source_size, fallback_config)
-    if not is_broken_upscale(fallback):
+    if not is_broken_upscale(fallback, input_path):
         return fallback
 
     fallback.unlink(missing_ok=True)
@@ -203,7 +203,7 @@ def _max_size_for_pixels(size: tuple[int, int], max_pixels: int) -> tuple[int, i
     return max(1, int(width * scale)), max(1, int(height * scale))
 
 
-def is_broken_upscale(path: Path) -> bool:
+def is_broken_upscale(path: Path, source_path: Path | None = None) -> bool:
     try:
         with Image.open(path) as image:
             if image.width * image.height < 1_000_000:
@@ -213,10 +213,27 @@ def is_broken_upscale(path: Path) -> bool:
             extrema = sample.getextrema()
             if all(channel_max <= 1 for _, channel_max in extrema):
                 return True
+            if source_path and is_structurally_scrambled(image, source_path):
+                return True
             return has_grid_artifacts(image)
     except OSError:
         return True
     return False
+
+
+def is_structurally_scrambled(image: Image.Image, source_path: Path) -> bool:
+    try:
+        with Image.open(source_path) as source:
+            source_image = ImageOps.exif_transpose(source).convert("L")
+            output_image = image.convert("L")
+            source_image.thumbnail((512, 512), Image.Resampling.BILINEAR)
+            target_size = source_image.size
+            output_image = output_image.resize(target_size, Image.Resampling.BILINEAR)
+            difference = ImageChops.difference(source_image, output_image)
+            mean_difference = ImageStat.Stat(difference).mean[0]
+            return mean_difference > 42
+    except OSError:
+        return True
 
 
 def has_grid_artifacts(image: Image.Image) -> bool:
