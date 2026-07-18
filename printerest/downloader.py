@@ -19,6 +19,7 @@ USER_AGENT = (
     "Chrome/126.0 Safari/537.36"
 )
 PINTEREST_PROFILE_DIR = Path(".browser") / "pinterest-browser-profile"
+PINTEREST_DEBUG_PORT = 9223
 
 
 class PreviewImageParser(HTMLParser):
@@ -117,18 +118,36 @@ def extract_pinterest_board_with_browser(
     validate_url(url)
     pins: dict[str, str] = {}
     with sync_playwright() as playwright:
+        connected_browser = None
         if use_session:
-            PINTEREST_PROFILE_DIR.mkdir(parents=True, exist_ok=True)
-            context = playwright.chromium.launch_persistent_context(
-                user_data_dir=str(PINTEREST_PROFILE_DIR),
-                executable_path=str(browser_path),
-                headless=True,
-                args=["--disable-gpu"],
-                user_agent=USER_AGENT,
-                viewport={"width": 1440, "height": 1800},
-            )
-            page = context.pages[0] if context.pages else context.new_page()
-            close_browser = context.close
+            try:
+                connected_browser = playwright.chromium.connect_over_cdp(
+                    f"http://127.0.0.1:{PINTEREST_DEBUG_PORT}",
+                    timeout=2500,
+                )
+                context = connected_browser.contexts[0]
+                page = context.pages[0] if context.pages else context.new_page()
+                close_browser = connected_browser.close
+            except Exception:
+                PINTEREST_PROFILE_DIR.mkdir(parents=True, exist_ok=True)
+                try:
+                    context = playwright.chromium.launch_persistent_context(
+                        user_data_dir=str(PINTEREST_PROFILE_DIR),
+                        executable_path=str(browser_path),
+                        headless=True,
+                        args=["--disable-gpu"],
+                        user_agent=USER_AGENT,
+                        viewport={"width": 1440, "height": 1800},
+                    )
+                except Exception as exc:
+                    if "ProcessSingleton" in str(exc) or "profile directory" in str(exc):
+                        raise ValueError(
+                            "A sessao do Brave ja esta aberta sem controle remoto. "
+                            "Feche a janela aberta pelo WallShift, clique em Sessao Brave de novo e depois Verificar board."
+                        ) from exc
+                    raise
+                page = context.pages[0] if context.pages else context.new_page()
+                close_browser = context.close
         else:
             browser = playwright.chromium.launch(
                 executable_path=str(browser_path),
@@ -176,13 +195,19 @@ def open_pinterest_session(url: str) -> dict[str, str]:
         [
             str(browser_path),
             f"--user-data-dir={PINTEREST_PROFILE_DIR.resolve()}",
+            f"--remote-debugging-port={PINTEREST_DEBUG_PORT}",
             "--new-window",
             url,
         ],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
-    return {"browser": browser_name, "profile": str(PINTEREST_PROFILE_DIR.resolve()), "url": url}
+    return {
+        "browser": browser_name,
+        "debug_port": str(PINTEREST_DEBUG_PORT),
+        "profile": str(PINTEREST_PROFILE_DIR.resolve()),
+        "url": url,
+    }
 
 
 def pinterest_browser_info() -> dict[str, str | None]:

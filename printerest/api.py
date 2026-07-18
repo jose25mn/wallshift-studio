@@ -290,45 +290,70 @@ def batch_render_to_downloads(request: BatchRenderRequest) -> dict[str, object]:
 
 @app.post("/api/pinterest-board-export")
 def pinterest_board_export(request: PinterestBoardRequest) -> dict[str, object]:
-    monitors = detect_monitors()
-    if not monitors:
-        raise ValueError("No monitors detected.")
+    try:
+        monitors = detect_monitors()
+        if not monitors:
+            raise ValueError("No monitors detected.")
 
-    board_name = request.folder_name or _safe_stem(Path(request.url.rstrip("/")).name or "pinterest-board")
-    board_download_dir = DOWNLOAD_DIR / "boards" / board_name
-    sources = download_pinterest_board(
-        request.url,
-        board_download_dir,
-        limit=request.limit,
-        use_session=request.use_session,
-        max_scrolls=request.max_scrolls,
-    )
-    export = export_sources_all_monitor_modes(
-        sources=sources,
-        monitors=monitors,
-        rotation=request.rotation,
-        folder_name=board_name,
-    )
-    return {"downloaded": len(sources), **export}
+        board_name = request.folder_name or _safe_stem(Path(request.url.rstrip("/")).name or "pinterest-board")
+        board_download_dir = DOWNLOAD_DIR / "boards" / board_name
+        sources = download_pinterest_board(
+            request.url,
+            board_download_dir,
+            limit=request.limit,
+            use_session=request.use_session,
+            max_scrolls=request.max_scrolls,
+        )
+        export = export_sources_all_monitor_modes(
+            sources=sources,
+            monitors=monitors,
+            rotation=request.rotation,
+            folder_name=board_name,
+        )
+        return {"downloaded": len(sources), **export}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=_public_error(exc)) from exc
 
 
 @app.post("/api/pinterest-login")
 def pinterest_login(request: UrlRequest) -> dict[str, object]:
-    session = open_pinterest_session(request.url)
-    return {"opened": True, **session}
+    try:
+        session = open_pinterest_session(request.url)
+        return {"opened": True, **session}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=_public_error(exc)) from exc
 
 
 @app.post("/api/pinterest-board-preview")
 def pinterest_board_preview(request: PinterestBoardPreviewRequest) -> dict[str, object]:
     from .downloader import extract_pinterest_board_with_browser
 
-    urls = extract_pinterest_board_with_browser(
-        request.url,
-        limit=request.limit,
-        use_session=request.use_session,
-        max_scrolls=request.max_scrolls,
-    )
-    return {"count": len(urls), "urls": urls[:10]}
+    try:
+        urls = extract_pinterest_board_with_browser(
+            request.url,
+            limit=request.limit,
+            use_session=request.use_session,
+            max_scrolls=request.max_scrolls,
+        )
+        return {"count": len(urls), "urls": urls[:10]}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=_public_error(exc)) from exc
+
+
+def _public_error(exc: Exception) -> str:
+    message = str(exc).split("Call log:")[0].strip()
+    if "ProcessSingleton" in message or "profile directory" in message:
+        return (
+            "A sessao do navegador ja esta aberta sem controle remoto. "
+            "Feche a janela aberta pelo WallShift, clique em Sessao Brave de novo e depois Verificar board."
+        )
+    return message or exc.__class__.__name__
 
 
 def export_sources_all_monitor_modes(
