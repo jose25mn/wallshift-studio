@@ -4,14 +4,18 @@ import {
   Download,
   FolderDown,
   ImageUp,
+  Maximize2,
   Monitor,
+  Moon,
   Paintbrush,
   RefreshCw,
   RotateCcw,
   RotateCw,
   Sparkles,
+  Sun,
   Upload,
   Wallpaper,
+  X,
 } from "lucide-react";
 import "./styles.css";
 
@@ -31,10 +35,17 @@ function App() {
   const [rendered, setRendered] = useState(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [darkMode, setDarkMode] = useState(() => localStorage.getItem("theme") === "dark");
+  const [previewOpen, setPreviewOpen] = useState(false);
 
   useEffect(() => {
     refresh();
   }, []);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = darkMode ? "dark" : "light";
+    localStorage.setItem("theme", darkMode ? "dark" : "light");
+  }, [darkMode]);
 
   const targetPayload = useMemo(
     () =>
@@ -182,7 +193,7 @@ function App() {
         <div className="brand">
           <Sparkles size={21} />
           <div>
-            <h1>Wallpaper Forge</h1>
+            <h1>WallShift Studio</h1>
             <p>Upscale e wallpaper por monitor</p>
           </div>
         </div>
@@ -215,6 +226,13 @@ function App() {
                 alt="Imagem selecionada"
                 style={{ transform: `rotate(${rotation}deg)` }}
               />
+              <button
+                className="preview-expand"
+                onClick={() => setPreviewOpen(true)}
+                title="Ampliar preview"
+              >
+                <Maximize2 size={17} />
+              </button>
             </div>
           )}
           {source && (
@@ -272,6 +290,10 @@ function App() {
             </p>
           </div>
           <div className="actions">
+            <button className="ghost-button" onClick={() => setDarkMode((current) => !current)}>
+              {darkMode ? <Sun size={18} /> : <Moon size={18} />}
+              <span>{darkMode ? "Claro" : "Escuro"}</span>
+            </button>
             <button className="ghost-button" onClick={() => selectAllMonitors(true)} disabled={Boolean(busy)}>
               <span>Todos</span>
             </button>
@@ -385,6 +407,20 @@ function App() {
           </section>
         )}
       </section>
+      {previewOpen && source && (
+        <div className="modal-backdrop" onClick={() => setPreviewOpen(false)}>
+          <div className="image-modal" onClick={(event) => event.stopPropagation()}>
+            <button className="modal-close" onClick={() => setPreviewOpen(false)} title="Fechar">
+              <X size={20} />
+            </button>
+            <img
+              src={`${API}${source.url}`}
+              alt="Preview ampliado"
+              style={{ transform: `rotate(${rotation}deg)` }}
+            />
+          </div>
+        </div>
+      )}
     </main>
   );
 }

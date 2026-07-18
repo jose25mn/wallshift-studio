@@ -1,6 +1,6 @@
-# Wallpaper Forge
+# WallShift Studio
 
-Repo local sugerido: `wallpaper-forge`.
+Repo local sugerido: `wallshift-studio`.
 
 Ferramenta local para baixar wallpapers por URL e gerar versoes ajustadas para os seus monitores.
 
