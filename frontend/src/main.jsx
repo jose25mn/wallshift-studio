@@ -183,12 +183,17 @@ function App() {
   }
 
   async function applyWallpaper() {
-    if (!rendered?.combined?.path) return;
+    if (!rendered?.generated?.length) return;
     await run("Aplicando wallpaper", async () => {
-      await apiFetch("/api/apply", {
+      await apiFetch("/api/apply-generated", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: rendered.combined.path }),
+        body: JSON.stringify({
+          items: rendered.generated.map((item) => ({
+            monitor_id: item.monitor_id,
+            path: item.path,
+          })),
+        }),
       });
     });
   }

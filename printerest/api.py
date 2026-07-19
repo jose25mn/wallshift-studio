@@ -28,7 +28,7 @@ from .image_tools import (
     save_image,
 )
 from .monitors import DisplayMonitor, detect_monitors, virtual_bounds
-from .wallpaper import apply_wallpaper
+from .wallpaper import apply_wallpaper, apply_wallpapers_to_monitors
 
 
 ROOT = Path.cwd()
@@ -57,6 +57,15 @@ class RenderRequest(BaseModel):
 
 class ApplyRequest(BaseModel):
     path: str
+
+
+class ApplyGeneratedItem(BaseModel):
+    monitor_id: str
+    path: str
+
+
+class ApplyGeneratedRequest(BaseModel):
+    items: list[ApplyGeneratedItem]
 
 
 class SaveDownloadsRequest(BaseModel):
@@ -215,6 +224,8 @@ def render_wallpaper(request: RenderRequest) -> dict[str, object]:
         raise ValueError("Select at least one monitor.")
     config = load_config(CONFIG_PATH)
 
+    monitor_wallpapers: list[tuple[DisplayMonitor, Path]] = []
+
     with Image.open(source_path) as original:
         original_image = normalize_source_image(
             ImageOps.exif_transpose(original).convert("RGB"),
@@ -251,6 +262,7 @@ def render_wallpaper(request: RenderRequest) -> dict[str, object]:
             )
             save_image(monitor_image, monitor_path, config)
             canvas.paste(monitor_image, (monitor.left - left, monitor.top - top))
+            monitor_wallpapers.append((monitor, monitor_path))
             generated.append(
                 {
                     **_asset_response(monitor_path),
@@ -264,7 +276,7 @@ def render_wallpaper(request: RenderRequest) -> dict[str, object]:
     canvas.save(combined_path, format="JPEG", quality=config.quality, optimize=True, progressive=True)
 
     if request.apply:
-        apply_wallpaper(combined_path)
+        apply_wallpapers_to_monitors(monitor_wallpapers)
 
     return {
         "source": _asset_response(source_path),
@@ -284,6 +296,22 @@ def apply_rendered_wallpaper(request: ApplyRequest) -> dict[str, object]:
     path = _resolve_project_path(request.path)
     apply_wallpaper(path)
     return {"applied": True, "path": str(path)}
+
+
+@app.post("/api/apply-generated")
+def apply_generated_wallpapers(request: ApplyGeneratedRequest) -> dict[str, object]:
+    if not request.items:
+        raise HTTPException(status_code=400, detail="No generated monitor images to apply.")
+    monitors = detect_monitors()
+    monitor_map = {monitor.id: monitor for monitor in monitors}
+    monitor_wallpapers: list[tuple[DisplayMonitor, Path]] = []
+    for item in request.items:
+        monitor = monitor_map.get(item.monitor_id)
+        if monitor is None:
+            raise HTTPException(status_code=400, detail=f"Monitor not found: {item.monitor_id}")
+        monitor_wallpapers.append((monitor, _resolve_project_path(item.path)))
+    apply_wallpapers_to_monitors(monitor_wallpapers)
+    return {"applied": True, "count": len(monitor_wallpapers)}
 
 
 @app.post("/api/save-downloads")
