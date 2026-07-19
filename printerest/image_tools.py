@@ -16,7 +16,7 @@ MAX_WORKING_SOURCE_PIXELS = 8_500_000
 FALLBACK_UPSCALER_MODEL = "realesr-animevideov3"
 FALLBACK_UPSCALER_TILE = 256
 FALLBACK_UPSCALER_SCALE = 2
-UPSCALE_CACHE_VERSION = "q3"
+UPSCALE_CACHE_VERSION = "q4"
 
 
 @dataclass(frozen=True)
@@ -213,7 +213,10 @@ def is_broken_upscale(path: Path, source_path: Path | None = None) -> bool:
             extrema = sample.getextrema()
             if all(channel_max <= 1 for _, channel_max in extrema):
                 return True
-            if source_path and is_structurally_scrambled(image, source_path):
+            if source_path and (
+                is_structurally_scrambled(image, source_path)
+                or has_periodic_artifacts_against_source(image, source_path)
+            ):
                 return True
             return has_grid_artifacts(image)
     except OSError:
@@ -234,6 +237,52 @@ def is_structurally_scrambled(image: Image.Image, source_path: Path) -> bool:
             return mean_difference > 42
     except OSError:
         return True
+
+
+def has_periodic_artifacts_against_source(image: Image.Image, source_path: Path) -> bool:
+    try:
+        with Image.open(source_path) as source:
+            output = image.convert("L")
+            source_image = ImageOps.exif_transpose(source).convert("L")
+            target_size = output.size
+            if output.width * output.height > 60_000_000:
+                target_size = _bounded_size(output.size, 4096)
+            output = output.resize(target_size, Image.Resampling.BILINEAR)
+            source_image = source_image.resize(target_size, Image.Resampling.BILINEAR)
+            for spacing in (64, 128, 256, 512):
+                if target_size[0] // spacing < 3 and target_size[1] // spacing < 3:
+                    continue
+                output_score = _periodic_seam_score(output, spacing)
+                source_score = _periodic_seam_score(source_image, spacing)
+                if output_score > max(10, source_score * 6):
+                    return True
+    except OSError:
+        return True
+    return False
+
+
+def _periodic_seam_score(image: Image.Image, spacing: int) -> float:
+    pixels = image.load()
+    width, height = image.size
+    scores: list[float] = []
+    y_step = max(1, height // 700)
+    x_step = max(1, width // 700)
+    for x in range(spacing, width, spacing):
+        values = [abs(pixels[x, y] - pixels[x - 1, y]) for y in range(0, height, y_step)]
+        scores.append(sum(values) / len(values))
+    for y in range(spacing, height, spacing):
+        values = [abs(pixels[x, y] - pixels[x, y - 1]) for x in range(0, width, x_step)]
+        scores.append(sum(values) / len(values))
+    return sum(scores) / len(scores) if scores else 0
+
+
+def _bounded_size(size: tuple[int, int], max_side: int) -> tuple[int, int]:
+    width, height = size
+    longest = max(width, height)
+    if longest <= max_side:
+        return size
+    scale = max_side / longest
+    return max(1, int(width * scale)), max(1, int(height * scale))
 
 
 def has_grid_artifacts(image: Image.Image) -> bool:
